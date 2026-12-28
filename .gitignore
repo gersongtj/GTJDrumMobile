@@ -1,0 +1,17 @@
+
+# Visual Studio
+.vs/
+*.user
+*.suo
+
+# Compilacao
+bin/
+obj/
+
+# Arquivos temporarios
+*.log
+*.tmp
+
+# Sistema operacional
+Thumbs.db
+.DS_Store
