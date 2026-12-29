@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Android.Media;
 using Microsoft.Maui.Storage;
 using GTJDrumMobile.Services;
+using System.Collections.Generic;
 
 namespace GTJDrumMobile.Platforms.Android.Services
 {
@@ -121,6 +122,34 @@ namespace GTJDrumMobile.Platforms.Android.Services
 
             if (streamId != 0)
                 streams[notaMidi] = streamId;
+        }
+
+        public async Task AquecerAsync()
+        {
+            var streamsAquecimento = new List<int>();
+
+            foreach (var sampleId in sons.Values)
+            {
+                int streamId = soundPool.Play(
+                    sampleId,
+                    0f,
+                    0f,
+                    1,
+                    0,
+                    1.0f);
+
+                if (streamId != 0)
+                    streamsAquecimento.Add(streamId);
+            }
+
+            // Aguarda a inicialização da saída de áudio.
+            await Task.Delay(200);
+
+            // Encerra as reproduções silenciosas.
+            foreach (var streamId in streamsAquecimento)
+            {
+                soundPool.Stop(streamId);
+            }
         }
 
         public void PararTodos()

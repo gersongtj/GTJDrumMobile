@@ -1,7 +1,9 @@
 ﻿
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Maui.ApplicationModel;
 using GTJDrumMobile.Services;
 
 namespace GTJDrumMobile
@@ -9,6 +11,7 @@ namespace GTJDrumMobile
     public partial class MainPage : ContentPage
     {
         private IAudioService audioService;
+        private IMidiService midiService;
 
         private bool sonsCarregados = false;
         private bool carregando = false;
@@ -32,17 +35,24 @@ namespace GTJDrumMobile
             InitializeComponent();
         }
 
-
         protected override async void OnAppearing()
         {
             base.OnAppearing();
 
+            var services =
+                Application.Current?.Handler?.MauiContext?.Services;
+
+            audioService = services?.GetService<IAudioService>();
+            midiService = services?.GetService<IMidiService>();
+
+            if (midiService != null)
+            {
+                midiService.NotaRecebida -= MidiService_NotaRecebida;
+                midiService.NotaRecebida += MidiService_NotaRecebida;
+            }
+
             if (sonsCarregados || carregando)
                 return;
-
-            audioService =
-                Application.Current?.Handler?.MauiContext?
-                .Services.GetService<IAudioService>();
 
             if (audioService == null)
             {
@@ -71,6 +81,8 @@ namespace GTJDrumMobile
                 await audioService.CarregarSomAsync(51, "Samples/ride.wav");
                 await audioService.CarregarSomAsync(53, "Samples/ride_bell.wav");
 
+                await audioService.AquecerAsync();
+
                 sonsCarregados = true;
 
                 lblNota.Text = "Biblioteca WAV carregada!";
@@ -91,14 +103,82 @@ namespace GTJDrumMobile
             }
         }
 
+        protected override void OnDisappearing()
+        {
+            if (midiService != null)
+                midiService.NotaRecebida -= MidiService_NotaRecebida;
+
+            base.OnDisappearing();
+        }
 
         private async void Conectar_Clicked(
             object sender, EventArgs e)
         {
-            await DisplayAlert(
-                "Drum Mobile",
-                "A conexão USB MIDI será implementada na próxima etapa.",
-                "OK");
+            if (midiService == null)
+            {
+                await DisplayAlert(
+                    "Erro",
+                    "O serviço MIDI não foi inicializado.",
+                    "OK");
+
+                return;
+            }
+
+            if (midiService.EstaConectado)
+            {
+                midiService.Desconectar();
+
+                await DisplayAlert(
+                    "Drum Mobile",
+                    "MIDI desconectado.",
+                    "OK");
+
+                return;
+            }
+
+            lblNota.Text = "Procurando dispositivo MIDI...";
+
+            bool conectado = await midiService.ConectarAsync();
+
+            if (conectado)
+            {
+                lblNota.Text = "MIDI conectado!";
+                lblVelocity.Text = "Aguardando batidas...";
+            }
+            else
+            {
+                lblNota.Text = "Dispositivo MIDI não encontrado.";
+
+                await DisplayAlert(
+                    "Conexão MIDI",
+                    "Não foi possível conectar. Verifique o cabo USB e a bateria.",
+                    "OK");
+            }
+        }
+
+        private void MidiService_NotaRecebida(
+            int status, int notaMidi, int velocity)
+        {
+            if (velocity <= 0 || !sonsCarregados)
+                return;
+
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                if (audioService == null)
+                    return;
+
+                string nome = notas.FirstOrDefault(
+                    x => x.Value == notaMidi).Key;
+
+                lblNota.Text = string.IsNullOrEmpty(nome)
+                    ? $"Nota MIDI: {notaMidi}"
+                    : nome;
+
+                lblVelocity.Text = $"Velocity: {velocity}";
+
+                audioService.Reproduzir(
+                    notaMidi, velocity);
+            });
         }
 
         private void Pad_Clicked(
@@ -114,7 +194,6 @@ namespace GTJDrumMobile
                     return;
 
                 lblNota.Text = botao.Text;
-
                 lblVelocity.Text = "Velocity: 100";
 
                 audioService.Reproduzir(

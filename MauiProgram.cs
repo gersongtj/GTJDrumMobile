@@ -25,6 +25,7 @@ namespace GTJDrumMobile
 #endif
 #if ANDROID
             builder.Services.AddSingleton<IAudioService, AudioService>();
+            builder.Services.AddSingleton<IMidiService, MidiService>();
 #endif
             return builder.Build();
         }

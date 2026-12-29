@@ -9,6 +9,8 @@ namespace GTJDrumMobile.Services
             int notaMidi,
             string caminhoWav);
 
+        Task AquecerAsync();
+
         void Reproduzir(
             int notaMidi,
             int velocity);
