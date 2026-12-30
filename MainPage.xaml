@@ -6,28 +6,30 @@
     BackgroundColor="#17191F">
 
     <ScrollView>
-        <VerticalStackLayout Padding="20" Spacing="18">
+        <VerticalStackLayout Padding="16" Spacing="14">
 
             <Label
                 Text="DRUM MOBILE"
-                FontSize="30"
+                FontSize="26"
                 FontAttributes="Bold"
                 TextColor="White"
                 HorizontalOptions="Center"/>
 
             <Label
                 Text="VIRTUAL DRUM MODULE"
-                FontSize="12"
+                FontSize="11"
                 TextColor="#40D9A0"
                 HorizontalOptions="Center"/>
 
+            <!-- CONEXÃO MIDI -->
             <Border
                 BackgroundColor="#252A34"
                 Stroke="#353B48"
                 StrokeThickness="1"
-                Padding="15">
+                StrokeShape="RoundRectangle 12"
+                Padding="14">
 
-                <VerticalStackLayout Spacing="10">
+                <VerticalStackLayout Spacing="8">
 
                     <Label
                         Text="CONEXÃO MIDI"
@@ -40,86 +42,651 @@
                         TextColor="#FF7777"/>
 
                     <Button
+                        x:Name="btnConectar"
                         Text="CONECTAR MÓDULO"
                         BackgroundColor="#2367D1"
                         TextColor="White"
                         Clicked="Conectar_Clicked"/>
 
+                    <Label
+                        x:Name="lblDiagnostico"
+                        Text=""
+                        TextColor="#9AA4B2"
+                        FontSize="11"
+                        IsVisible="False"/>
+
                 </VerticalStackLayout>
             </Border>
 
-            <Label
-                Text="PAD MONITOR"
-                TextColor="White"
-                FontSize="18"
-                FontAttributes="Bold"/>
-
-            <Grid
-                ColumnDefinitions="*,*,*"
-                RowDefinitions="Auto,Auto,Auto"
-                ColumnSpacing="10"
-                RowSpacing="10">
-
-                <Button Text="BUMBO"
-                    Grid.Row="0" Grid.Column="0"
-                    BackgroundColor="#343B4A"
-                    TextColor="White"
-                    Clicked="Pad_Clicked"/>
-
-                <Button Text="CAIXA"
-                    Grid.Row="0" Grid.Column="1"
-                    BackgroundColor="#343B4A"
-                    TextColor="White"
-                    Clicked="Pad_Clicked"/>
-
-                <Button Text="CHIMBAL"
-                    Grid.Row="0" Grid.Column="2"
-                    BackgroundColor="#343B4A"
-                    TextColor="White"
-                    Clicked="Pad_Clicked"/>
-
-                <Button Text="TOM 1"
-                    Grid.Row="1" Grid.Column="0"
-                    BackgroundColor="#343B4A"
-                    TextColor="White"
-                    Clicked="Pad_Clicked"/>
-
-                <Button Text="TOM 2"
-                    Grid.Row="1" Grid.Column="1"
-                    BackgroundColor="#343B4A"
-                    TextColor="White"
-                    Clicked="Pad_Clicked"/>
-
-                <Button Text="TOM 3"
-                    Grid.Row="1" Grid.Column="2"
-                    BackgroundColor="#343B4A"
-                    TextColor="White"
-                    Clicked="Pad_Clicked"/>
-
-                <Button Text="CRASH"
-                    Grid.Row="2" Grid.Column="0"
-                    BackgroundColor="#343B4A"
-                    TextColor="White"
-                    Clicked="Pad_Clicked"/>
-
-                <Button Text="RIDE"
-                    Grid.Row="2" Grid.Column="1"
-                    BackgroundColor="#343B4A"
-                    TextColor="White"
-                    Clicked="Pad_Clicked"/>
-
-                <Button Text="BELL"
-                    Grid.Row="2" Grid.Column="2"
-                    BackgroundColor="#343B4A"
-                    TextColor="White"
-                    Clicked="Pad_Clicked"/>
-
-            </Grid>
-
+            <!-- ÁUDIO & LATÊNCIA -->
             <Border
                 BackgroundColor="#252A34"
                 Stroke="#353B48"
-                Padding="15">
+                StrokeThickness="1"
+                StrokeShape="RoundRectangle 12"
+                Padding="14">
+
+                <VerticalStackLayout Spacing="10">
+
+                    <Grid ColumnDefinitions="*,Auto">
+                        <Label
+                            Grid.Column="0"
+                            Text="ÁUDIO &amp; LATÊNCIA"
+                            TextColor="White"
+                            FontAttributes="Bold"
+                            VerticalOptions="Center"/>
+
+                        <Button
+                            Grid.Column="1"
+                            Text="ATUALIZAR"
+                            FontSize="10"
+                            Padding="10,4"
+                            HeightRequest="28"
+                            BackgroundColor="#343B4A"
+                            TextColor="#C7D0DD"
+                            Clicked="AtualizarAudioDiag_Clicked"/>
+                    </Grid>
+
+                    <Label
+                        Text="Sample Rate"
+                        TextColor="#C7D0DD"
+                        FontSize="12"/>
+
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                        <Button
+                            x:Name="btnSr44100"
+                            Grid.Column="0"
+                            Text="44.1 kHz"
+                            FontSize="13"
+                            HeightRequest="38"
+                            BackgroundColor="#1E222B"
+                            TextColor="White"
+                            CornerRadius="19"
+                            CommandParameter="44100"
+                            Clicked="SampleRate_Clicked"/>
+
+                        <Button
+                            x:Name="btnSr48000"
+                            Grid.Column="1"
+                            Text="48 kHz"
+                            FontSize="13"
+                            HeightRequest="38"
+                            BackgroundColor="#1E222B"
+                            TextColor="White"
+                            CornerRadius="19"
+                            CommandParameter="48000"
+                            Clicked="SampleRate_Clicked"/>
+                    </Grid>
+
+                    <Label
+                        Text="Buffer (samples)"
+                        TextColor="#C7D0DD"
+                        FontSize="12"/>
+
+                    <Grid ColumnDefinitions="*,*,*,*,*" ColumnSpacing="6">
+                        <Button
+                            x:Name="btnBuf256"
+                            Grid.Column="0"
+                            Text="256"
+                            FontSize="12"
+                            Padding="0"
+                            HeightRequest="36"
+                            BackgroundColor="#1E222B"
+                            TextColor="White"
+                            CornerRadius="18"
+                            CommandParameter="256"
+                            Clicked="Buffer_Clicked"/>
+
+                        <Button
+                            x:Name="btnBuf384"
+                            Grid.Column="1"
+                            Text="384"
+                            FontSize="12"
+                            Padding="0"
+                            HeightRequest="36"
+                            BackgroundColor="#1E222B"
+                            TextColor="White"
+                            CornerRadius="18"
+                            CommandParameter="384"
+                            Clicked="Buffer_Clicked"/>
+
+                        <Button
+                            x:Name="btnBuf512"
+                            Grid.Column="2"
+                            Text="512"
+                            FontSize="12"
+                            Padding="0"
+                            HeightRequest="36"
+                            BackgroundColor="#1E222B"
+                            TextColor="White"
+                            CornerRadius="18"
+                            CommandParameter="512"
+                            Clicked="Buffer_Clicked"/>
+
+                        <Button
+                            x:Name="btnBuf768"
+                            Grid.Column="3"
+                            Text="768"
+                            FontSize="12"
+                            Padding="0"
+                            HeightRequest="36"
+                            BackgroundColor="#1E222B"
+                            TextColor="White"
+                            CornerRadius="18"
+                            CommandParameter="768"
+                            Clicked="Buffer_Clicked"/>
+
+                        <Button
+                            x:Name="btnBuf1024"
+                            Grid.Column="4"
+                            Text="1024"
+                            FontSize="12"
+                            Padding="0"
+                            HeightRequest="36"
+                            BackgroundColor="#1E222B"
+                            TextColor="White"
+                            CornerRadius="18"
+                            CommandParameter="1024"
+                            Clicked="Buffer_Clicked"/>
+                    </Grid>
+
+                    <Border
+                        BackgroundColor="#1A1D24"
+                        Stroke="#2E3442"
+                        StrokeShape="RoundRectangle 8"
+                        Padding="10">
+                        <Label
+                            x:Name="lblAudioDiag"
+                            Text="Aguardando inicialização de áudio..."
+                            TextColor="#B8C2D1"
+                            FontSize="11"/>
+                    </Border>
+
+                </VerticalStackLayout>
+            </Border>
+
+            <!-- PLAY-ALONG & MIXER -->
+            <Border
+                BackgroundColor="#252A34"
+                Stroke="#353B48"
+                StrokeThickness="1"
+                StrokeShape="RoundRectangle 12"
+                Padding="14">
+
+                <VerticalStackLayout Spacing="10">
+
+                    <Label
+                        Text="PLAY-ALONG &amp; MIXER"
+                        TextColor="White"
+                        FontAttributes="Bold"/>
+
+                    <!-- Volume da Bateria -->
+                    <VerticalStackLayout Spacing="2">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label
+                                Grid.Column="0"
+                                Text="Volume Bateria"
+                                TextColor="#C7D0DD"
+                                FontSize="12"/>
+                            <Label
+                                x:Name="lblVolBateria"
+                                Grid.Column="1"
+                                Text="100%"
+                                TextColor="#40D9A0"
+                                FontSize="12"
+                                FontAttributes="Bold"/>
+                        </Grid>
+                        <Slider
+                            x:Name="sliderVolBateria"
+                            Minimum="0"
+                            Maximum="1.5"
+                            Value="1.0"
+                            MinimumTrackColor="#40D9A0"
+                            ThumbColor="#40D9A0"
+                            ValueChanged="VolBateria_ValueChanged"/>
+                    </VerticalStackLayout>
+
+                    <!-- Volume do Play-Along -->
+                    <VerticalStackLayout Spacing="2">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label
+                                Grid.Column="0"
+                                Text="Volume Play-Along"
+                                TextColor="#C7D0DD"
+                                FontSize="12"/>
+                            <Label
+                                x:Name="lblVolPlayAlong"
+                                Grid.Column="1"
+                                Text="80%"
+                                TextColor="#5CA4FF"
+                                FontSize="12"
+                                FontAttributes="Bold"/>
+                        </Grid>
+                        <Slider
+                            x:Name="sliderVolPlayAlong"
+                            Minimum="0"
+                            Maximum="1.0"
+                            Value="0.8"
+                            MinimumTrackColor="#2367D1"
+                            ThumbColor="#5CA4FF"
+                            ValueChanged="VolPlayAlong_ValueChanged"/>
+                    </VerticalStackLayout>
+
+                    <BoxView HeightRequest="1" Color="#353B48"/>
+
+                    <Button
+                        x:Name="btnEscolherPlayAlong"
+                        Text="ESCOLHER PLAY-ALONG (MP3/WAV/M4A)"
+                        BackgroundColor="#3A4254"
+                        TextColor="White"
+                        Clicked="EscolherPlayAlong_Clicked"/>
+
+                    <Label
+                        x:Name="lblPlayAlongFaixa"
+                        Text="Nenhuma música selecionada"
+                        TextColor="#9AA4B2"
+                        FontSize="12"
+                        LineBreakMode="TailTruncation"
+                        MaxLines="1"/>
+
+                    <VerticalStackLayout Spacing="2">
+                        <Slider
+                            x:Name="sliderProgresso"
+                            Minimum="0"
+                            Maximum="1"
+                            Value="0"
+                            IsEnabled="False"
+                            MinimumTrackColor="#5CA4FF"
+                            ThumbColor="White"
+                            DragStarted="Progresso_DragStarted"
+                            DragCompleted="Progresso_DragCompleted"/>
+
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label
+                                x:Name="lblTempoAtual"
+                                Grid.Column="0"
+                                Text="00:00"
+                                TextColor="#9AA4B2"
+                                FontSize="11"/>
+                            <Label
+                                x:Name="lblTempoTotal"
+                                Grid.Column="1"
+                                Text="00:00"
+                                TextColor="#9AA4B2"
+                                FontSize="11"/>
+                        </Grid>
+                    </VerticalStackLayout>
+
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                        <Button
+                            x:Name="btnPlayPause"
+                            Grid.Column="0"
+                            Text="▶ PLAY"
+                            BackgroundColor="#2367D1"
+                            TextColor="White"
+                            IsEnabled="False"
+                            Clicked="PlayPause_Clicked"/>
+
+                        <Button
+                            x:Name="btnStopPlayAlong"
+                            Grid.Column="1"
+                            Text="■ STOP"
+                            BackgroundColor="#3A4254"
+                            TextColor="White"
+                            IsEnabled="False"
+                            Clicked="StopPlayAlong_Clicked"/>
+                    </Grid>
+
+                </VerticalStackLayout>
+            </Border>
+
+            <!-- METRÔNOMO -->
+            <Border
+                BackgroundColor="#252A34"
+                Stroke="#353B48"
+                StrokeThickness="1"
+                StrokeShape="RoundRectangle 12"
+                Padding="14">
+
+                <VerticalStackLayout Spacing="10">
+
+                    <Grid ColumnDefinitions="*,Auto">
+                        <Label
+                            Grid.Column="0"
+                            Text="METRÔNOMO"
+                            TextColor="White"
+                            FontAttributes="Bold"
+                            VerticalOptions="Center"/>
+                        <Label
+                            x:Name="lblBpm"
+                            Grid.Column="1"
+                            Text="120 BPM"
+                            TextColor="#F5C542"
+                            FontSize="16"
+                            FontAttributes="Bold"
+                            VerticalOptions="Center"/>
+                    </Grid>
+
+                    <Button
+                        x:Name="btnMetronomo"
+                        Text="▶ LIGAR METRÔNOMO"
+                        BackgroundColor="#3A4254"
+                        TextColor="White"
+                        Clicked="Metronomo_Clicked"/>
+
+                    <Grid ColumnDefinitions="*,*,*,*,*" ColumnSpacing="6">
+                        <Button
+                            Grid.Column="0"
+                            Text="-5"
+                            FontSize="12"
+                            Padding="0"
+                            HeightRequest="34"
+                            BackgroundColor="#1E222B"
+                            TextColor="White"
+                            CommandParameter="-5"
+                            Clicked="AjustarBpm_Clicked"/>
+                        <Button
+                            Grid.Column="1"
+                            Text="-1"
+                            FontSize="12"
+                            Padding="0"
+                            HeightRequest="34"
+                            BackgroundColor="#1E222B"
+                            TextColor="White"
+                            CommandParameter="-1"
+                            Clicked="AjustarBpm_Clicked"/>
+                        <Button
+                            Grid.Column="2"
+                            Text="TAP"
+                            FontSize="12"
+                            Padding="0"
+                            HeightRequest="34"
+                            BackgroundColor="#2367D1"
+                            TextColor="White"
+                            Clicked="TapTempo_Clicked"/>
+                        <Button
+                            Grid.Column="3"
+                            Text="+1"
+                            FontSize="12"
+                            Padding="0"
+                            HeightRequest="34"
+                            BackgroundColor="#1E222B"
+                            TextColor="White"
+                            CommandParameter="1"
+                            Clicked="AjustarBpm_Clicked"/>
+                        <Button
+                            Grid.Column="4"
+                            Text="+5"
+                            FontSize="12"
+                            Padding="0"
+                            HeightRequest="34"
+                            BackgroundColor="#1E222B"
+                            TextColor="White"
+                            CommandParameter="5"
+                            Clicked="AjustarBpm_Clicked"/>
+                    </Grid>
+
+                    <Slider
+                        x:Name="sliderBpm"
+                        Minimum="40"
+                        Maximum="240"
+                        Value="120"
+                        MinimumTrackColor="#F5C542"
+                        ThumbColor="#F5C542"
+                        ValueChanged="Bpm_ValueChanged"/>
+
+                    <Grid ColumnDefinitions="Auto,*,*,*" ColumnSpacing="6">
+                        <Label
+                            Grid.Column="0"
+                            Text="Compasso:"
+                            TextColor="#C7D0DD"
+                            FontSize="12"
+                            VerticalOptions="Center"/>
+                        <Button
+                            x:Name="btnComp4"
+                            Grid.Column="1"
+                            Text="4/4"
+                            FontSize="12"
+                            Padding="0"
+                            HeightRequest="32"
+                            BackgroundColor="#2367D1"
+                            TextColor="White"
+                            CommandParameter="4"
+                            Clicked="Compasso_Clicked"/>
+                        <Button
+                            x:Name="btnComp3"
+                            Grid.Column="2"
+                            Text="3/4"
+                            FontSize="12"
+                            Padding="0"
+                            HeightRequest="32"
+                            BackgroundColor="#1E222B"
+                            TextColor="White"
+                            CommandParameter="3"
+                            Clicked="Compasso_Clicked"/>
+                        <Button
+                            x:Name="btnComp6"
+                            Grid.Column="3"
+                            Text="6/8"
+                            FontSize="12"
+                            Padding="0"
+                            HeightRequest="32"
+                            BackgroundColor="#1E222B"
+                            TextColor="White"
+                            CommandParameter="6"
+                            Clicked="Compasso_Clicked"/>
+                    </Grid>
+
+                    <VerticalStackLayout Spacing="2">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label
+                                Grid.Column="0"
+                                Text="Volume Metrônomo"
+                                TextColor="#C7D0DD"
+                                FontSize="12"/>
+                            <Label
+                                x:Name="lblVolMetronomo"
+                                Grid.Column="1"
+                                Text="80%"
+                                TextColor="#F5C542"
+                                FontSize="12"
+                                FontAttributes="Bold"/>
+                        </Grid>
+                        <Slider
+                            x:Name="sliderVolMetronomo"
+                            Minimum="0"
+                            Maximum="1.5"
+                            Value="0.8"
+                            MinimumTrackColor="#F5C542"
+                            ThumbColor="#F5C542"
+                            ValueChanged="VolMetronomo_ValueChanged"/>
+                    </VerticalStackLayout>
+
+                </VerticalStackLayout>
+            </Border>
+
+            <!-- MIXER POR PEÇA -->
+            <Border
+                BackgroundColor="#252A34"
+                Stroke="#353B48"
+                StrokeThickness="1"
+                StrokeShape="RoundRectangle 12"
+                Padding="14">
+
+                <VerticalStackLayout Spacing="10">
+
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <Label
+                            Grid.Column="0"
+                            Text="MIXER POR PEÇA"
+                            TextColor="White"
+                            FontAttributes="Bold"
+                            VerticalOptions="Center"/>
+
+                        <Button
+                            x:Name="btnToggleMixer"
+                            Grid.Column="1"
+                            Text="MOSTRAR ▾"
+                            FontSize="11"
+                            Padding="10,4"
+                            HeightRequest="30"
+                            BackgroundColor="#343B4A"
+                            TextColor="#C7D0DD"
+                            Clicked="ToggleMixer_Clicked"/>
+                    </Grid>
+
+                    <VerticalStackLayout
+                        x:Name="painelMixerPecas"
+                        IsVisible="False"
+                        Spacing="8">
+
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label
+                                x:Name="lblMixerInfo"
+                                Grid.Column="0"
+                                Text="Ajuste o volume de cada peça (salvo por kit):"
+                                TextColor="#9AA4B2"
+                                FontSize="11"
+                                VerticalOptions="Center"/>
+
+                            <Button
+                                Grid.Column="1"
+                                Text="RESET 100%"
+                                FontSize="10"
+                                Padding="8,2"
+                                HeightRequest="26"
+                                BackgroundColor="#3A4254"
+                                TextColor="#C7D0DD"
+                                Clicked="ResetMixer_Clicked"/>
+                        </Grid>
+
+                        <VerticalStackLayout
+                            x:Name="listaMixerPecas"
+                            Spacing="8"/>
+
+                    </VerticalStackLayout>
+
+                </VerticalStackLayout>
+            </Border>
+
+            <!-- KITS DE BATERIA (.ZIP / SFZ) -->
+            <Border
+                BackgroundColor="#252A34"
+                Stroke="#353B48"
+                StrokeThickness="1"
+                StrokeShape="RoundRectangle 12"
+                Padding="14">
+
+                <VerticalStackLayout Spacing="10">
+
+                    <Label
+                        Text="KIT ATIVO"
+                        TextColor="White"
+                        FontAttributes="Bold"/>
+
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <Border
+                            x:Name="campoKitAtivo"
+                            Grid.Column="0"
+                            BackgroundColor="#1E222B"
+                            Stroke="#40D9A0"
+                            StrokeThickness="1.5"
+                            StrokeShape="RoundRectangle 10"
+                            Padding="12,8">
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="TrocarKit_Clicked"/>
+                            </Border.GestureRecognizers>
+                            <VerticalStackLayout Spacing="1" VerticalOptions="Center">
+                                <Label
+                                    x:Name="lblKitAtivoNome"
+                                    Text="Kit Padrão"
+                                    TextColor="White"
+                                    FontSize="14"
+                                    FontAttributes="Bold"
+                                    LineBreakMode="TailTruncation"
+                                    MaxLines="1"/>
+                                <Label
+                                    x:Name="lblKitAtivoDetalhe"
+                                    Text="10 peças • Embutido"
+                                    TextColor="#7CF0C2"
+                                    FontSize="11"
+                                    LineBreakMode="TailTruncation"
+                                    MaxLines="1"/>
+                            </VerticalStackLayout>
+                        </Border>
+
+                        <Button
+                            x:Name="btnTrocarKit"
+                            Grid.Column="1"
+                            Text="TROCAR ▾"
+                            BackgroundColor="#2367D1"
+                            TextColor="White"
+                            VerticalOptions="Fill"
+                            Clicked="TrocarKit_Clicked"/>
+                    </Grid>
+
+                    <Label
+                        x:Name="lblKitsResumo"
+                        Text="Toque no campo acima ou em TROCAR para escolher outro kit."
+                        TextColor="#9AA4B2"
+                        FontSize="11"/>
+
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <Button
+                            x:Name="btnImportarKit"
+                            Grid.Column="0"
+                            Text="+ IMPORTAR KIT (.ZIP)"
+                            BackgroundColor="#2B8A6E"
+                            TextColor="White"
+                            Clicked="ImportarKit_Clicked"/>
+
+                        <Button
+                            x:Name="btnExcluirKit"
+                            Grid.Column="1"
+                            Text="EXCLUIR"
+                            BackgroundColor="#4A2D33"
+                            TextColor="#FF9999"
+                            IsEnabled="False"
+                            Clicked="ExcluirKit_Clicked"/>
+                    </Grid>
+
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                        <Label
+                            Grid.Column="0"
+                            Text="Camadas:"
+                            TextColor="#C7D0DD"
+                            VerticalOptions="Center"/>
+
+                        <Picker
+                            x:Name="pickerCamadas"
+                            Grid.Column="1"
+                            TextColor="White"
+                            BackgroundColor="#1E222B"
+                            SelectedIndexChanged="PickerCamadas_SelectedIndexChanged">
+                            <Picker.Items>
+                                <x:String>Leve (3 camadas)</x:String>
+                                <x:String>Balanceado (6 camadas)</x:String>
+                                <x:String>Completo (todas)</x:String>
+                            </Picker.Items>
+                        </Picker>
+                    </Grid>
+
+                    <Label
+                        x:Name="lblKitInfo"
+                        Text="Carregando biblioteca inicial..."
+                        TextColor="#9AA4B2"
+                        FontSize="12"/>
+
+                </VerticalStackLayout>
+            </Border>
+
+            <!-- MONITOR DE BATIDAS & MIDI LEARN -->
+            <Border
+                BackgroundColor="#252A34"
+                Stroke="#353B48"
+                StrokeThickness="1"
+                StrokeShape="RoundRectangle 12"
+                Padding="14">
 
                 <VerticalStackLayout Spacing="8">
 
@@ -139,8 +706,84 @@
                         Text="Velocity: 0"
                         TextColor="White"/>
 
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                        <Button
+                            x:Name="btnMidiLearn"
+                            Grid.Column="0"
+                            Text="APRENDER MIDI"
+                            FontSize="12"
+                            BackgroundColor="#3A4254"
+                            TextColor="White"
+                            Clicked="MidiLearn_Clicked"/>
+
+                        <Button
+                            x:Name="btnCopiarMapa"
+                            Grid.Column="1"
+                            Text="COPIAR MAPA"
+                            FontSize="11"
+                            Padding="10,0"
+                            BackgroundColor="#2367D1"
+                            TextColor="White"
+                            Clicked="CopiarMapa_Clicked"/>
+
+                        <Button
+                            x:Name="btnLimparMapa"
+                            Grid.Column="2"
+                            Text="LIMPAR"
+                            FontSize="11"
+                            Padding="10,0"
+                            BackgroundColor="#3A4254"
+                            TextColor="#C7D0DD"
+                            Clicked="LimparMapa_Clicked"/>
+                    </Grid>
+
+                    <Label
+                        x:Name="lblLearnInfo"
+                        Text=""
+                        TextColor="#F5C542"
+                        FontSize="12"
+                        IsVisible="False"/>
+
                 </VerticalStackLayout>
             </Border>
+
+            <!-- PADS ORGANIZADOS EM GRADE 3 COLUNAS -->
+            <VerticalStackLayout Spacing="6">
+                <Label
+                    x:Name="lblPadsTitulo"
+                    Text="PAD MONITOR"
+                    TextColor="White"
+                    FontSize="18"
+                    FontAttributes="Bold"/>
+
+                <HorizontalStackLayout x:Name="legendaPads" Spacing="14">
+                    <HorizontalStackLayout Spacing="5">
+                        <BoxView WidthRequest="12" HeightRequest="12" CornerRadius="3" Color="#1F6F58" VerticalOptions="Center"/>
+                        <Label Text="Mapeado" TextColor="#40D9A0" FontSize="11" VerticalOptions="Center"/>
+                    </HorizontalStackLayout>
+                    <HorizontalStackLayout Spacing="5">
+                        <BoxView WidthRequest="12" HeightRequest="12" CornerRadius="3" Color="#2E3442" VerticalOptions="Center"/>
+                        <Label Text="Não mapeado" TextColor="#9AA4B2" FontSize="11" VerticalOptions="Center"/>
+                    </HorizontalStackLayout>
+                    <HorizontalStackLayout Spacing="5">
+                        <BoxView WidthRequest="12" HeightRequest="12" CornerRadius="3" Color="#B88A14" VerticalOptions="Center"/>
+                        <Label Text="Selecionado" TextColor="#F5C542" FontSize="11" VerticalOptions="Center"/>
+                    </HorizontalStackLayout>
+                </HorizontalStackLayout>
+
+                <Label
+                    x:Name="lblPadsDica"
+                    Text=""
+                    TextColor="#9AA4B2"
+                    FontSize="11"
+                    IsVisible="False"/>
+            </VerticalStackLayout>
+
+            <Grid
+                x:Name="gradePads"
+                ColumnDefinitions="*,*,*"
+                ColumnSpacing="8"
+                RowSpacing="8"/>
 
         </VerticalStackLayout>
     </ScrollView>

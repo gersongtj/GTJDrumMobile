@@ -1,5 +1,4 @@
-﻿
-using System;
+﻿using System;
 using System.Threading.Tasks;
 
 namespace GTJDrumMobile.Services
@@ -8,7 +7,13 @@ namespace GTJDrumMobile.Services
     {
         bool EstaConectado { get; }
 
-        event Action<int, int, int> NotaRecebida;
+        string NomeDispositivo { get; }
+
+        string UltimoDiagnostico { get; }
+
+        event Action<int, int, int>? NotaRecebida;
+
+        event Action<bool, string>? ConexaoAlterada;
 
         Task<bool> ConectarAsync();
 

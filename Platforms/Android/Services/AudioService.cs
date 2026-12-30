@@ -1,165 +1,1143 @@
-﻿
-using System;
+﻿using System;
 using System.Collections.Concurrent;
-using System.IO;
-using System.Threading.Tasks;
-using Android.Media;
-using Microsoft.Maui.Storage;
-using GTJDrumMobile.Services;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Android.Content;
+using Android.Media;
+using Android.OS;
+using GTJDrumMobile.Models;
+using GTJDrumMobile.Services;
+using Microsoft.Maui.Storage;
 
 namespace GTJDrumMobile.Platforms.Android.Services
 {
-    public class AudioService : IAudioService
+    /// <summary>
+    /// Motor de áudio PCM em tempo real via AudioTrack (Low Latency / FastMixer).
+    /// Respeita a taxa nativa do aparelho (geralmente 48 kHz) e permite ajustar o buffer
+    /// para minimizar a latência sem estalos.
+    /// </summary>
+    public class AudioService : IAudioService, IDisposable
     {
-        private readonly SoundPool soundPool;
+        private const int MaxVoices = 32;
+        private const int FadeChokeFrames = 660; // ~14-15 ms de fade-out no choke
 
-        private readonly ConcurrentDictionary<int, int>
-            sons = new ConcurrentDictionary<int, int>();
+        private readonly object voiceLock = new object();
+        private readonly object trackLock = new object();
+        private readonly Voice[] voices = new Voice[MaxVoices];
+        private long contadorVoz = 0;
 
-        private readonly ConcurrentDictionary<int, int>
-            streams = new ConcurrentDictionary<int, int>();
+        // Mapa de nota MIDI -> camadas de velocity (ordenadas por LoVel)
+        private volatile Dictionary<int, VelocityZone[]> bancoSons =
+            new Dictionary<int, VelocityZone[]>();
 
-        private readonly ConcurrentDictionary<int,
-            TaskCompletionSource<bool>> carregamentos =
-            new ConcurrentDictionary<int,
-                TaskCompletionSource<bool>>();
+        // Volumes individuais por nota MIDI (0..1.5)
+        private volatile Dictionary<int, float> volumesNotas =
+            new Dictionary<int, float>();
 
-        public AudioService()
+        // Estado do metrônomo (mixado frame a frame dentro da LoopMixagem)
+        private volatile bool metronomoAtivo = false;
+        private volatile int metronomoBpm = 120;
+        private volatile int metronomoCompasso = 4;
+        private volatile float volumeMetronomo = 0.8f;
+        private short[] clickForte = Array.Empty<short>();
+        private short[] clickFraco = Array.Empty<short>();
+        private int framesAteProximoClick = 0;
+        private int batidaAtualCompasso = 0;
+        private short[]? clickEmReproducao = null;
+        private int clickPos = 0;
+
+        // Gravação PCM via ring buffer (zero I/O de disco na thread de áudio!)
+        private volatile bool gravando = false;
+        private volatile bool gravarMetronomo = false;
+        private long gravacaoFramesTotal = 0;
+        private short[]? recRing;
+        private int recWritePos = 0;
+        private int recReadPos = 0;
+        private volatile int recAvailable = 0;
+        private Thread? recWriterThread;
+        private AutoResetEvent? recSignal;
+        private FileStream? recStream;
+        private readonly object recLock = new object();
+
+        // Configuração de choke de chimbal
+        private volatile int[] hihatStages = Array.Empty<int>();
+        private volatile int hihatChick = -1;
+        private volatile int hihatSplash = -1;
+
+        private readonly ConcurrentDictionary<long, int> roundRobinIdx =
+            new ConcurrentDictionary<long, int>();
+
+        private AudioTrack? audioTrack;
+        private Thread? mixThread;
+        private volatile bool rodando = false;
+        private volatile bool disposed = false;
+        private volatile float volumeMaster = 1.0f;
+
+        private int sampleRateAtual = WavLoader.SampleRateAlvo;
+        private int bufferSolicitadoFrames = 128;
+        private int bufferRealFrames = 0;
+        private int chunkFrames = 128;
+        private string modoPerformanceAtivo = "Desconhecido";
+        private bool usandoMinFallback = false;
+
+        public int SampleRateNativo { get; private set; } = WavLoader.SampleRateAlvo;
+
+        public int BufferNativoFrames { get; private set; } = 256;
+
+        public int SampleRateAtual => sampleRateAtual;
+
+        public int BufferSolicitadoFrames => bufferSolicitadoFrames;
+
+        public int BufferRealFrames => bufferRealFrames;
+
+        public float VolumeMaster
         {
-            var atributos = new AudioAttributes.Builder()
-                .SetUsage(AudioUsageKind.Game)
-                .SetContentType(AudioContentType.Sonification)
-                .Build();
-
-            soundPool = new SoundPool.Builder()
-                .SetMaxStreams(16)
-                .SetAudioAttributes(atributos)
-                .Build();
-
-            soundPool.LoadComplete +=
-                SoundPool_LoadComplete;
+            get => volumeMaster;
+            set => volumeMaster = Math.Clamp(value, 0f, 1.5f);
         }
 
-        private void SoundPool_LoadComplete(
-            object sender,
-            SoundPool.LoadCompleteEventArgs e)
+        public bool MetronomoAtivo
         {
-            if (carregamentos.TryRemove(
-                e.SampleId, out var tarefa))
+            get => metronomoAtivo;
+            set
             {
-                tarefa.TrySetResult(e.Status == 0);
+                bool eraAtivo = metronomoAtivo;
+                metronomoAtivo = value;
+                if (value && !eraAtivo)
+                {
+                    framesAteProximoClick = 0;
+                    batidaAtualCompasso = 0;
+                    clickEmReproducao = null;
+                    clickPos = 0;
+                    // Garante que a thread de áudio esteja rodando mesmo sem kit carregado
+                    _ = AquecerAsync();
+                }
             }
         }
 
-        public async Task CarregarSomAsync(
-            int notaMidi,
-            string caminhoWav)
+        public int MetronomoBpm
+        {
+            get => metronomoBpm;
+            set => metronomoBpm = Math.Clamp(value, 40, 240);
+        }
+
+        public int MetronomoCompasso
+        {
+            get => metronomoCompasso;
+            set
+            {
+                metronomoCompasso = Math.Clamp(value, 2, 12);
+                batidaAtualCompasso = 0;
+            }
+        }
+
+        public float VolumeMetronomo
+        {
+            get => volumeMetronomo;
+            set => volumeMetronomo = Math.Clamp(value, 0f, 1.5f);
+        }
+
+        public void DefinirVolumeNota(int notaMidi, float volume)
+        {
+            var novo = new Dictionary<int, float>(volumesNotas)
+            {
+                [notaMidi] = Math.Clamp(volume, 0f, 1.5f)
+            };
+            volumesNotas = novo;
+        }
+
+        public void AplicarVolumesNotas(Dictionary<int, float> volumes)
+        {
+            volumesNotas = new Dictionary<int, float>(volumes);
+        }
+
+        public bool EstaGravando => gravando;
+
+        public TimeSpan TempoGravacao
+        {
+            get
+            {
+                long frames = Interlocked.Read(ref gravacaoFramesTotal);
+                int sr = Math.Max(1, sampleRateAtual);
+                return TimeSpan.FromSeconds(frames / (double)sr);
+            }
+        }
+
+        public void IniciarGravacaoPcm(string caminhoArquivoPcm, bool incluirMetronomo)
+        {
+            lock (recLock)
+            {
+                if (gravando)
+                    return;
+
+                string? dir = Path.GetDirectoryName(caminhoArquivoPcm);
+                if (!string.IsNullOrEmpty(dir))
+                    Directory.CreateDirectory(dir);
+
+                recStream = File.Create(caminhoArquivoPcm);
+                // ~2 segundos de buffer stereo 16-bit
+                recRing = new short[sampleRateAtual * 2 * 2];
+                recWritePos = 0;
+                recReadPos = 0;
+                recAvailable = 0;
+                Interlocked.Exchange(ref gravacaoFramesTotal, 0);
+                gravarMetronomo = incluirMetronomo;
+                recSignal = new AutoResetEvent(false);
+                gravando = true;
+
+                recWriterThread = new Thread(LoopEscritorGravacao)
+                {
+                    IsBackground = true,
+                    Name = "GTJDrumRecWriter"
+                };
+                recWriterThread.Start();
+            }
+
+            _ = AquecerAsync();
+        }
+
+        public void PararGravacaoPcm()
+        {
+            Thread? writer;
+            AutoResetEvent? sig;
+            FileStream? fs;
+
+            lock (recLock)
+            {
+                if (!gravando)
+                    return;
+
+                gravando = false;
+                writer = recWriterThread;
+                sig = recSignal;
+                recWriterThread = null;
+            }
+
+            sig?.Set();
+            try { writer?.Join(2000); } catch { }
+
+            lock (recLock)
+            {
+                fs = recStream;
+                recStream = null;
+                recRing = null;
+                recSignal = null;
+            }
+
+            try { fs?.Flush(); fs?.Dispose(); } catch { }
+            try { sig?.Dispose(); } catch { }
+        }
+
+        private void LoopEscritorGravacao()
+        {
+            byte[] ioBuf = new byte[16384];
+            var sig = recSignal;
+
+            while (gravando || recAvailable > 0)
+            {
+                if (recAvailable <= 0)
+                {
+                    sig?.WaitOne(50);
+                    continue;
+                }
+
+                var ring = recRing;
+                var fs = recStream;
+                if (ring == null || fs == null)
+                    break;
+
+                int ringLen = ring.Length;
+                int disponivel = recAvailable;
+                int maxShorts = Math.Min(disponivel, ioBuf.Length / 2);
+                int rPos = recReadPos;
+
+                int primeiroBloco = Math.Min(maxShorts, ringLen - rPos);
+                Buffer.BlockCopy(ring, rPos * 2, ioBuf, 0, primeiroBloco * 2);
+
+                int restante = maxShorts - primeiroBloco;
+                if (restante > 0)
+                    Buffer.BlockCopy(ring, 0, ioBuf, primeiroBloco * 2, restante * 2);
+
+                recReadPos = (rPos + maxShorts) % ringLen;
+                Interlocked.Add(ref recAvailable, -maxShorts);
+
+                try
+                {
+                    fs.Write(ioBuf, 0, maxShorts * 2);
+                }
+                catch
+                {
+                    break;
+                }
+            }
+        }
+
+        private void EmpilharParaGravacao(short[] mixOut)
+        {
+            var ring = recRing;
+            if (ring == null)
+                return;
+
+            int ringLen = ring.Length;
+            int count = mixOut.Length;
+            if (recAvailable + count > ringLen)
+                return; // Evita corrupção se o disco atrasar momentaneamente
+
+            int wPos = recWritePos;
+            int primeiro = Math.Min(count, ringLen - wPos);
+            Buffer.BlockCopy(mixOut, 0, ring, wPos * 2, primeiro * 2);
+
+            int resto = count - primeiro;
+            if (resto > 0)
+                Buffer.BlockCopy(mixOut, primeiro * 2, ring, 0, resto * 2);
+
+            recWritePos = (wPos + count) % ringLen;
+            Interlocked.Add(ref recAvailable, count);
+            Interlocked.Add(ref gravacaoFramesTotal, count / 2);
+            recSignal?.Set();
+        }
+
+        public string UltimoInfoAudio { get; private set; } = string.Empty;
+
+        public AudioService()
+        {
+            for (int i = 0; i < MaxVoices; i++)
+                voices[i] = new Voice();
+
+            DetectarHardwareNativo();
+            // Padrão: usa a taxa nativa do aparelho (evita resampler lento do Android!)
+            // e buffer mínimo seguro de 256 samples (evita distorção/underruns em C#).
+            sampleRateAtual = SampleRateNativo;
+            bufferSolicitadoFrames = Math.Max(256, BufferNativoFrames);
+            GerarCliquesMetronomo(sampleRateAtual);
+        }
+
+        private void GerarCliquesMetronomo(int sr)
+        {
+            clickForte = CriarClick(sr, frequenciaHz: 1550.0, duracaoMs: 28, amplitude: 0.90);
+            clickFraco = CriarClick(sr, frequenciaHz: 1020.0, duracaoMs: 22, amplitude: 0.65);
+        }
+
+        private static short[] CriarClick(int sr, double frequenciaHz, int duracaoMs, double amplitude)
+        {
+            int frames = Math.Max(64, (sr * duracaoMs) / 1000);
+            short[] pcm = new short[frames];
+            for (int i = 0; i < frames; i++)
+            {
+                double t = i / (double)sr;
+                // Envelope de ataque instantâneo e decaimento exponencial curto (estilo woodblock)
+                double env = Math.Exp(-i / (frames * 0.22));
+                double onda = Math.Sin(2.0 * Math.PI * frequenciaHz * t)
+                              + 0.25 * Math.Sin(4.0 * Math.PI * frequenciaHz * t);
+                double amostra = Math.Clamp(onda * env * amplitude, -1.0, 1.0);
+                pcm[i] = (short)(amostra * 32767.0);
+            }
+            return pcm;
+        }
+
+        private void DetectarHardwareNativo()
         {
             try
             {
-                using (var origem =
-                    await FileSystem.OpenAppPackageFileAsync(
-                        caminhoWav))
+                var ctx = global::Android.App.Application.Context;
+                if (ctx.GetSystemService(Context.AudioService) is AudioManager am)
                 {
-                    string destino = Path.Combine(
-                        FileSystem.CacheDirectory,
-                        Path.GetFileName(caminhoWav));
+                    string? srStr = am.GetProperty(AudioManager.PropertyOutputSampleRate);
+                    if (int.TryParse(srStr, out int sr) && sr >= 8000 && sr <= 192000)
+                        SampleRateNativo = sr;
 
-                    using (var arquivo =
-                        File.Create(destino))
-                    {
-                        await origem.CopyToAsync(arquivo);
-                    }
-
-                    var tarefa =
-                        new TaskCompletionSource<bool>();
-
-                    int sampleId = soundPool.Load(destino, 1);
-
-                    if (sampleId == 0)
-                        throw new Exception(
-                            "Não foi possível carregar o WAV.");
-
-                    carregamentos[sampleId] = tarefa;
-
-                    bool carregado = await tarefa.Task;
-
-                    if (!carregado)
-                        throw new Exception(
-                            "Falha ao preparar o WAV.");
-
-                    sons[notaMidi] = sampleId;
+                    string? fpStr = am.GetProperty(AudioManager.PropertyOutputFramesPerBuffer);
+                    if (int.TryParse(fpStr, out int fp) && fp >= 16 && fp <= 4096)
+                        BufferNativoFrames = fp;
                 }
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine(
-                    "Erro ao carregar WAV: " + ex.Message);
-
-                throw;
+                System.Diagnostics.Debug.WriteLine("AudioManager query error: " + ex.Message);
             }
         }
 
-        public void Reproduzir(
-            int notaMidi,
-            int velocity)
+        public void ConfigurarSampleRate(int sampleRate)
         {
-            if (!sons.TryGetValue(
-                notaMidi, out int sampleId))
+            if (sampleRate != 44100 && sampleRate != 48000)
                 return;
 
-            float volume = Math.Clamp(
-                velocity / 127f, 0f, 1f);
+            if (sampleRateAtual == sampleRate)
+                return;
 
-            int streamId = soundPool.Play(
-                sampleId,
-                volume,
-                volume,
-                1,
-                0,
-                1.0f);
-
-            if (streamId != 0)
-                streams[notaMidi] = streamId;
+            sampleRateAtual = sampleRate;
+            GerarCliquesMetronomo(sampleRateAtual);
+            // Se sair da taxa nativa do aparelho, garante um buffer mínimo seguro para evitar distorção.
+            if (sampleRate != SampleRateNativo && bufferSolicitadoFrames < 512)
+            {
+                bufferSolicitadoFrames = 512;
+            }
+            ReiniciarAudioTrack();
         }
 
-        public async Task AquecerAsync()
+        public void ConfigurarBuffer(int bufferFrames)
         {
-            var streamsAquecimento = new List<int>();
+            bufferFrames = Math.Clamp(bufferFrames, 256, 2048);
+            bufferSolicitadoFrames = bufferFrames;
+            ReiniciarAudioTrack();
+        }
 
-            foreach (var sampleId in sons.Values)
+        public string ObterDiagnosticoAudio()
+        {
+            if (!rodando || audioTrack == null)
+                return $"Taxa nativa: {SampleRateNativo} Hz | Burst nativo: {BufferNativoFrames} samples";
+
+            double msBuffer = bufferRealFrames * 1000.0 / sampleRateAtual;
+            double msChunk = chunkFrames * 1000.0 / sampleRateAtual;
+            string avisoTaxa = sampleRateAtual != SampleRateNativo
+                ? $" ⚠ Taxa ≠ nativa ({SampleRateNativo} Hz) pode aumentar a latência!"
+                : " (taxa nativa ✓)";
+
+            string avisoBuffer = bufferRealFrames > bufferSolicitadoFrames
+                ? $"\nPedido: {bufferSolicitadoFrames} samples | Android entregou: {bufferRealFrames} samples"
+                : string.Empty;
+
+            int underruns = 0;
+            try
             {
-                int streamId = soundPool.Play(
-                    sampleId,
-                    0f,
-                    0f,
-                    1,
-                    0,
-                    1.0f);
+                if (Build.VERSION.SdkInt >= BuildVersionCodes.N)
+                    underruns = audioTrack.UnderrunCount;
+            }
+            catch { }
 
-                if (streamId != 0)
-                    streamsAquecimento.Add(streamId);
+            string fallbackTxt = usandoMinFallback ? " [fallback minBuf]" : string.Empty;
+
+            return
+                $"Saída: {sampleRateAtual} Hz{avisoTaxa}\n" +
+                $"Buffer ativo: {bufferRealFrames} samples ({msBuffer:F1} ms) | Bloco: {chunkFrames} ({msChunk:F1} ms)\n" +
+                $"Modo: {modoPerformanceAtivo}{fallbackTxt} | Falhas (underruns): {underruns} | Nativo: {BufferNativoFrames} samples" +
+                avisoBuffer;
+        }
+
+        public async Task CarregarSomAsync(int notaMidi, string caminhoWav)
+        {
+            int sr = sampleRateAtual;
+            using var origem = await FileSystem.OpenAppPackageFileAsync(caminhoWav);
+            using var ms = new MemoryStream();
+            await origem.CopyToAsync(ms);
+            ms.Position = 0;
+
+            short[] pcm = await Task.Run(() => WavLoader.CarregarComoStereo16(ms, sr));
+
+            var novo = new Dictionary<int, VelocityZone[]>(bancoSons)
+            {
+                [notaMidi] = new[]
+                {
+                    new VelocityZone
+                    {
+                        LoVel = 1,
+                        HiVel = 127,
+                        Samples = new[] { pcm }
+                    }
+                }
+            };
+
+            bancoSons = novo;
+
+            hihatStages = new[] { 42, 46 };
+            hihatChick = 44;
+            hihatSplash = -1;
+
+            AtualizarResumoAudio(novo);
+        }
+
+        public async Task CarregarKitAsync(
+            KitDefinition kit,
+            int maxCamadasPorNota = 6,
+            bool usarRoundRobin = false,
+            Action<string>? progresso = null)
+        {
+            int sr = sampleRateAtual;
+
+            await Task.Run(() =>
+            {
+                PararTodos();
+                roundRobinIdx.Clear();
+
+                progresso?.Invoke("Indexando arquivos WAV do kit...");
+                var indiceArquivos = IndexarArquivosWav(kit.PastaBase);
+
+                var novoBanco = new Dictionary<int, VelocityZone[]>();
+                var gruposNota = kit.Regioes
+                    .GroupBy(r => r.NotaMidi)
+                    .OrderBy(g => g.Key)
+                    .ToList();
+
+                int totalNotas = gruposNota.Count;
+                int notaAtual = 0;
+                int carregados = 0;
+                int falhas = 0;
+
+                foreach (var grupoNota in gruposNota)
+                {
+                    notaAtual++;
+                    int notaMidi = grupoNota.Key;
+
+                    var camadas = grupoNota
+                        .GroupBy(r => (r.LoVel, r.HiVel))
+                        .OrderBy(g => (g.Key.LoVel + g.Key.HiVel) / 2.0)
+                        .Select(g => g.OrderBy(r => r.SeqPosition).ToList())
+                        .ToList();
+
+                    if (camadas.Count == 0)
+                        continue;
+
+                    if (maxCamadasPorNota > 0 && camadas.Count > maxCamadasPorNota)
+                    {
+                        var reduzidas = new List<List<SampleRegion>>(maxCamadasPorNota);
+                        for (int i = 0; i < maxCamadasPorNota; i++)
+                        {
+                            int idx = maxCamadasPorNota == 1
+                                ? camadas.Count / 2
+                                : (int)Math.Round(i * (camadas.Count - 1) / (double)(maxCamadasPorNota - 1));
+                            reduzidas.Add(camadas[idx]);
+                        }
+                        camadas = reduzidas;
+                    }
+
+                    var zonasNota = new List<VelocityZone>();
+
+                    for (int z = 0; z < camadas.Count; z++)
+                    {
+                        var regioesCamada = usarRoundRobin
+                            ? camadas[z]
+                            : camadas[z].Take(1).ToList();
+
+                        var samplesCamada = new List<short[]>();
+
+                        foreach (var reg in regioesCamada)
+                        {
+                            string? caminhoReal = ResolverCaminhoWav(
+                                kit.PastaBase, reg.CaminhoRelativo, indiceArquivos);
+
+                            if (caminhoReal == null)
+                            {
+                                falhas++;
+                                continue;
+                            }
+
+                            try
+                            {
+                                using var fs = File.OpenRead(caminhoReal);
+                                var pcm = WavLoader.CarregarComoStereo16(fs, sr);
+                                samplesCamada.Add(pcm);
+                                carregados++;
+                            }
+                            catch (Exception ex)
+                            {
+                                falhas++;
+                                System.Diagnostics.Debug.WriteLine(
+                                    $"Erro WAV {caminhoReal}: {ex.Message}");
+                            }
+                        }
+
+                        if (samplesCamada.Count > 0)
+                        {
+                            zonasNota.Add(new VelocityZone
+                            {
+                                LoVel = camadas[z][0].LoVel,
+                                HiVel = camadas[z][0].HiVel,
+                                Samples = samplesCamada.ToArray()
+                            });
+                        }
+                    }
+
+                    if (zonasNota.Count > 0)
+                    {
+                        novoBanco[notaMidi] = zonasNota.ToArray();
+                    }
+
+                    progresso?.Invoke($"Carregando kit ({sr / 1000.0:0.#} kHz)... {notaAtual}/{totalNotas} peças ({carregados} WAVs)");
+                }
+
+                bancoSons = novoBanco;
+
+                if (kit.HiHatStages != null && kit.HiHatStages.Stages.Count > 0)
+                {
+                    hihatStages = kit.HiHatStages.Stages.ToArray();
+                    hihatChick = kit.HiHatStages.Chick ?? -1;
+                    hihatSplash = kit.HiHatStages.Splash ?? -1;
+                }
+                else
+                {
+                    hihatStages = new[] { 42, 46 };
+                    hihatChick = 44;
+                    hihatSplash = -1;
+                }
+
+                AtualizarResumoAudio(novoBanco, falhas);
+            });
+
+            await AquecerAsync();
+        }
+
+        private void AtualizarResumoAudio(Dictionary<int, VelocityZone[]> banco, int falhas = 0)
+        {
+            int totalSamples = 0;
+            long totalBytes = 0;
+            foreach (var zonas in banco.Values)
+            {
+                foreach (var z in zonas)
+                {
+                    foreach (var s in z.Samples)
+                    {
+                        totalSamples++;
+                        totalBytes += s.Length * 2L;
+                    }
+                }
             }
 
-            // Aguarda a inicialização da saída de áudio.
-            await Task.Delay(200);
+            double mb = totalBytes / (1024.0 * 1024.0);
+            string extraFalhas = falhas > 0 ? $" | {falhas} não encontrado(s)" : string.Empty;
+            UltimoInfoAudio = $"{banco.Count} notas, {totalSamples} WAVs ({mb:F1} MB RAM @ {sampleRateAtual / 1000.0:0.#} kHz){extraFalhas}";
+        }
 
-            // Encerra as reproduções silenciosas.
-            foreach (var streamId in streamsAquecimento)
+        private static Dictionary<string, string> IndexarArquivosWav(string pastaBase)
+        {
+            var mapa = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (!Directory.Exists(pastaBase))
+                return mapa;
+
+            string baseNorm = Path.GetFullPath(pastaBase)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                + Path.DirectorySeparatorChar;
+
+            foreach (var arq in Directory.GetFiles(pastaBase, "*.wav", SearchOption.AllDirectories))
             {
-                soundPool.Stop(streamId);
+                string full = Path.GetFullPath(arq);
+                string rel = full.StartsWith(baseNorm, StringComparison.OrdinalIgnoreCase)
+                    ? full.Substring(baseNorm.Length)
+                    : Path.GetFileName(arq);
+
+                rel = rel.Replace('\\', '/');
+                mapa.TryAdd(rel, arq);
+                mapa.TryAdd(SfzParser.NormalizarParaBusca(rel), arq);
+
+                string nomeArq = Path.GetFileName(arq);
+                mapa.TryAdd(nomeArq, arq);
+                mapa.TryAdd(SfzParser.NormalizarParaBusca(nomeArq), arq);
+            }
+
+            return mapa;
+        }
+
+        private static string? ResolverCaminhoWav(
+            string pastaBase,
+            string caminhoRelativo,
+            Dictionary<string, string> indice)
+        {
+            string rel = caminhoRelativo.Replace('\\', '/').TrimStart('/');
+            string direto = Path.Combine(pastaBase, rel.Replace('/', Path.DirectorySeparatorChar));
+            if (File.Exists(direto))
+                return direto;
+
+            if (indice.TryGetValue(rel, out string? exato))
+                return exato;
+
+            string relNorm = SfzParser.NormalizarParaBusca(rel);
+            if (indice.TryGetValue(relNorm, out string? normalizado))
+                return normalizado;
+
+            string nome = Path.GetFileName(rel);
+            if (indice.TryGetValue(nome, out string? porNome))
+                return porNome;
+
+            string nomeNorm = SfzParser.NormalizarParaBusca(nome);
+            if (indice.TryGetValue(nomeNorm, out string? porNomeNorm))
+                return porNomeNorm;
+
+            return null;
+        }
+
+        public Task AquecerAsync()
+        {
+            lock (trackLock)
+            {
+                IniciarAudioTrackInterno();
+            }
+            return Task.CompletedTask;
+        }
+
+        private void ReiniciarAudioTrack()
+        {
+            lock (trackLock)
+            {
+                PararAudioTrackInterno();
+                if (!disposed)
+                    IniciarAudioTrackInterno();
+            }
+        }
+
+        private void PararAudioTrackInterno()
+        {
+            rodando = false;
+            try { mixThread?.Join(500); } catch { }
+            mixThread = null;
+
+            try { audioTrack?.Stop(); } catch { }
+            try { audioTrack?.Release(); } catch { }
+            try { audioTrack?.Dispose(); } catch { }
+            audioTrack = null;
+        }
+
+        private void IniciarAudioTrackInterno()
+        {
+            if (rodando || disposed)
+                return;
+
+            int sr = sampleRateAtual;
+            int minBytes = AudioTrack.GetMinBufferSize(
+                sr, ChannelOut.Stereo, Encoding.Pcm16bit);
+
+            if (minBytes <= 0)
+                minBytes = 256 * 4 * 2;
+
+            // Tenta abrir no menor buffer solicitado (ex.: 32..1024 frames) para acionar FastMixer.
+            // O próprio Android ajusta para cima até o mínimo suportado pelo hardware.
+            int bytesSolicitados = Math.Max(bufferSolicitadoFrames, 32) * 4;
+            usandoMinFallback = false;
+
+            AudioTrack? track = CriarAudioTrack(sr, bytesSolicitados);
+            if (track == null || track.State != AudioTrackState.Initialized)
+            {
+                try { track?.Release(); track?.Dispose(); } catch { }
+                usandoMinFallback = true;
+                track = CriarAudioTrack(sr, minBytes);
+            }
+
+            if (track == null || track.State != AudioTrackState.Initialized)
+            {
+                try { track?.Release(); track?.Dispose(); } catch { }
+                modoPerformanceAtivo = "Falha ao inicializar";
+                return;
+            }
+
+            // Ajusta BufferSizeInFrames dinamicamente (API 24+) para tentar o valor pedido exato.
+            if (Build.VERSION.SdkInt >= BuildVersionCodes.N)
+            {
+                try
+                {
+                    track.SetBufferSizeInFrames(Math.Max(bufferSolicitadoFrames, 32));
+                }
+                catch { }
+            }
+
+            int realFrames = bytesSolicitados / 4;
+            if (Build.VERSION.SdkInt >= BuildVersionCodes.M)
+            {
+                try { realFrames = track.BufferSizeInFrames; } catch { }
+            }
+
+            bufferRealFrames = realFrames > 0 ? realFrames : bufferSolicitadoFrames;
+
+            // Bloco de mixagem estável (mínimo 128 frames evita engasgos/distorção da thread C#)
+            chunkFrames = Math.Clamp(Math.Min(bufferSolicitadoFrames, bufferRealFrames), 128, 256);
+
+            if (Build.VERSION.SdkInt >= BuildVersionCodes.O)
+            {
+                try
+                {
+                    modoPerformanceAtivo = track.PerformanceMode.ToString();
+                }
+                catch
+                {
+                    modoPerformanceAtivo = "Padrão";
+                }
+            }
+            else
+            {
+                modoPerformanceAtivo = "API < 26";
+            }
+
+            audioTrack = track;
+            audioTrack.Play();
+
+            rodando = true;
+            int blocoAtual = chunkFrames;
+            mixThread = new Thread(() => LoopMixagem(blocoAtual))
+            {
+                IsBackground = true,
+                Name = "GTJDrumAudioMix",
+                Priority = System.Threading.ThreadPriority.Highest
+            };
+            mixThread.Start();
+        }
+
+        private static AudioTrack? CriarAudioTrack(int sampleRate, int bufferBytes)
+        {
+            try
+            {
+                var attrs = new AudioAttributes.Builder()!
+                    .SetUsage(AudioUsageKind.Game)!
+                    .SetContentType(AudioContentType.Sonification)!
+                    .Build()!;
+
+                var format = new AudioFormat.Builder()!
+                    .SetEncoding(Encoding.Pcm16bit)!
+                    .SetSampleRate(sampleRate)!
+                    .SetChannelMask(ChannelOut.Stereo)!
+                    .Build()!;
+
+                var builder = new AudioTrack.Builder()!
+                    .SetAudioAttributes(attrs)!
+                    .SetAudioFormat(format)!
+                    .SetBufferSizeInBytes(bufferBytes)!
+                    .SetTransferMode(AudioTrackMode.Stream)!;
+
+                if (Build.VERSION.SdkInt >= BuildVersionCodes.O)
+                {
+                    builder.SetPerformanceMode(AudioTrackPerformanceMode.LowLatency);
+                }
+
+                return builder.Build();
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"CriarAudioTrack({sampleRate}, {bufferBytes}): {ex.Message}");
+                return null;
+            }
+        }
+
+        public void Reproduzir(int notaMidi, int velocity)
+        {
+            if (velocity <= 0)
+                return;
+
+            var banco = bancoSons;
+            if (!banco.TryGetValue(notaMidi, out var zonas) || zonas.Length == 0)
+                return;
+
+            int zoneIdx = EscolherZona(zonas, velocity);
+            var zona = zonas[zoneIdx];
+            if (zona.Samples.Length == 0)
+                return;
+
+            int rr = 0;
+            if (zona.Samples.Length > 1)
+            {
+                long chave = ((long)notaMidi << 16) | (uint)zoneIdx;
+                int prox = roundRobinIdx.AddOrUpdate(chave, 0, (_, v) => (v + 1) % zona.Samples.Length);
+                rr = prox % zona.Samples.Length;
+            }
+
+            short[] pcm = zona.Samples[rr];
+
+            float velNorm = Math.Clamp(velocity / 127f, 0f, 1f);
+            float ganho = zonas.Length > 1
+                ? 0.45f + 0.55f * velNorm
+                : (float)Math.Pow(velNorm, 1.25);
+
+            if (volumesNotas.TryGetValue(notaMidi, out float volPeca))
+                ganho *= Math.Clamp(volPeca, 0f, 1.5f);
+
+            AplicarChokeChimbal(notaMidi);
+
+            lock (voiceLock)
+            {
+                int slot = -1;
+                long maisAntiga = long.MaxValue;
+                int slotMaisAntigo = 0;
+
+                for (int i = 0; i < MaxVoices; i++)
+                {
+                    if (!voices[i].Active)
+                    {
+                        slot = i;
+                        break;
+                    }
+                    if (voices[i].Id < maisAntiga)
+                    {
+                        maisAntiga = voices[i].Id;
+                        slotMaisAntigo = i;
+                    }
+                }
+
+                if (slot < 0)
+                    slot = slotMaisAntigo;
+
+                var v = voices[slot];
+                v.Data = pcm;
+                v.Position = 0;
+                v.NotaMidi = notaMidi;
+                v.Gain = ganho;
+                v.Choking = false;
+                v.ChokeSamplesLeft = 0;
+                v.Id = ++contadorVoz;
+                v.Active = true;
+            }
+        }
+
+        private static int EscolherZona(VelocityZone[] zonas, int velocity)
+        {
+            if (zonas.Length == 1)
+                return 0;
+
+            int melhorIdx = 0;
+            int menorDist = int.MaxValue;
+
+            for (int i = 0; i < zonas.Length; i++)
+            {
+                var z = zonas[i];
+                if (velocity >= z.LoVel && velocity <= z.HiVel)
+                    return i;
+
+                int dist = velocity < z.LoVel ? z.LoVel - velocity : velocity - z.HiVel;
+                if (dist < menorDist)
+                {
+                    menorDist = dist;
+                    melhorIdx = i;
+                }
+            }
+
+            return melhorIdx;
+        }
+
+        private void AplicarChokeChimbal(int notaTocada)
+        {
+            var stages = hihatStages;
+            if (stages.Length == 0)
+                return;
+
+            int chick = hihatChick;
+            int splash = hihatSplash;
+
+            bool ehChick = chick >= 0 && notaTocada == chick;
+            int idxStage = Array.IndexOf(stages, notaTocada);
+
+            if (!ehChick && idxStage < 0)
+                return;
+
+            int cortarAPartirDe = ehChick ? 1 : idxStage + 1;
+
+            lock (voiceLock)
+            {
+                for (int i = 0; i < MaxVoices; i++)
+                {
+                    var v = voices[i];
+                    if (!v.Active || v.Choking)
+                        continue;
+
+                    int vStage = Array.IndexOf(stages, v.NotaMidi);
+                    bool vEhSplash = splash >= 0 && v.NotaMidi == splash;
+
+                    if ((vStage >= cortarAPartirDe) || (ehChick && vEhSplash))
+                    {
+                        v.Choking = true;
+                        v.ChokeSamplesLeft = FadeChokeFrames;
+                    }
+                }
+            }
+        }
+
+        private void LoopMixagem(int blocoFrames)
+        {
+            try
+            {
+                global::Android.OS.Process.SetThreadPriority(
+                    global::Android.OS.ThreadPriority.UrgentAudio);
+            }
+            catch { }
+
+            float[] mixFloat = new float[blocoFrames * 2];
+            short[] mixOut = new short[blocoFrames * 2];
+
+            while (rodando)
+            {
+                Array.Clear(mixFloat, 0, mixFloat.Length);
+
+                lock (voiceLock)
+                {
+                    for (int i = 0; i < MaxVoices; i++)
+                    {
+                        var v = voices[i];
+                        if (!v.Active || v.Data == null)
+                            continue;
+
+                        short[] data = v.Data;
+                        int pos = v.Position;
+                        int totalFrames = data.Length / 2;
+                        float gain = v.Gain;
+                        bool choking = v.Choking;
+                        int chokeLeft = v.ChokeSamplesLeft;
+
+                        for (int f = 0; f < blocoFrames; f++)
+                        {
+                            if (pos >= totalFrames)
+                            {
+                                v.Active = false;
+                                break;
+                            }
+
+                            float mult = gain;
+                            if (choking)
+                            {
+                                if (chokeLeft <= 0)
+                                {
+                                    v.Active = false;
+                                    break;
+                                }
+                                mult *= chokeLeft / (float)FadeChokeFrames;
+                                chokeLeft--;
+                            }
+
+                            int si = pos * 2;
+                            mixFloat[f * 2] += data[si] * mult;
+                            mixFloat[f * 2 + 1] += data[si + 1] * mult;
+                            pos++;
+                        }
+
+                        v.Position = pos;
+                        v.ChokeSamplesLeft = chokeLeft;
+                    }
+                }
+
+                // Soft-limiter leve para evitar distorção/clipping quando várias peças somam
+                float ganhoMaster = 0.88f * volumeMaster;
+                for (int i = 0; i < mixOut.Length; i++)
+                    mixFloat[i] *= ganhoMaster;
+
+                // Captura limpa (bateria sem metrônomo) se a gravação não incluir metrônomo
+                if (gravando && !gravarMetronomo)
+                {
+                    LimitarParaInt16(mixFloat, mixOut);
+                    EmpilharParaGravacao(mixOut);
+                }
+
+                // Metrônomo com precisão de sample (independente do Volume Bateria)
+                if (metronomoAtivo)
+                {
+                    int srAtual = sampleRateAtual;
+                    int bpmAtual = Math.Clamp(metronomoBpm, 40, 240);
+                    int framesPorBatida = Math.Max(1, (srAtual * 60) / bpmAtual);
+                    int compasso = Math.Clamp(metronomoCompasso, 2, 12);
+                    float volClick = volumeMetronomo;
+                    short[] forte = clickForte;
+                    short[] fraco = clickFraco;
+
+                    for (int f = 0; f < blocoFrames; f++)
+                    {
+                        if (framesAteProximoClick <= 0)
+                        {
+                            clickEmReproducao = (batidaAtualCompasso == 0) ? forte : fraco;
+                            clickPos = 0;
+                            batidaAtualCompasso = (batidaAtualCompasso + 1) % compasso;
+                            framesAteProximoClick = framesPorBatida;
+                        }
+
+                        if (clickEmReproducao != null)
+                        {
+                            if (clickPos < clickEmReproducao.Length)
+                            {
+                                float c = clickEmReproducao[clickPos] * volClick;
+                                mixFloat[f * 2] += c;
+                                mixFloat[f * 2 + 1] += c;
+                                clickPos++;
+                            }
+                            else
+                            {
+                                clickEmReproducao = null;
+                            }
+                        }
+
+                        framesAteProximoClick--;
+                    }
+                }
+
+                LimitarParaInt16(mixFloat, mixOut);
+
+                if (gravando && gravarMetronomo)
+                {
+                    EmpilharParaGravacao(mixOut);
+                }
+
+                var track = audioTrack;
+                if (track == null)
+                    break;
+
+                track.Write(mixOut, 0, mixOut.Length, WriteMode.Blocking);
+            }
+        }
+
+        private static void LimitarParaInt16(float[] mixFloat, short[] mixOut)
+        {
+            for (int i = 0; i < mixOut.Length; i++)
+            {
+                float s = mixFloat[i];
+                if (s > 26000f)
+                {
+                    float excesso = s - 26000f;
+                    s = 26000f + excesso / (1f + excesso / 6767f);
+                }
+                else if (s < -26000f)
+                {
+                    float excesso = -s - 26000f;
+                    s = -(26000f + excesso / (1f + excesso / 6767f));
+                }
+
+                if (s > 32767f) s = 32767f;
+                else if (s < -32768f) s = -32768f;
+                mixOut[i] = (short)s;
             }
         }
 
         public void PararTodos()
         {
-            foreach (var stream in streams.Values)
+            lock (voiceLock)
             {
-                soundPool.Stop(stream);
+                for (int i = 0; i < MaxVoices; i++)
+                {
+                    voices[i].Active = false;
+                    voices[i].Choking = false;
+                    voices[i].Data = null;
+                }
             }
+        }
 
-            streams.Clear();
+        public void LimparSons()
+        {
+            PararTodos();
+            bancoSons = new Dictionary<int, VelocityZone[]>();
+            roundRobinIdx.Clear();
+            UltimoInfoAudio = string.Empty;
+        }
+
+        public void Dispose()
+        {
+            if (disposed)
+                return;
+
+            disposed = true;
+            lock (trackLock)
+            {
+                PararAudioTrackInterno();
+            }
+        }
+
+        private class VelocityZone
+        {
+            public int LoVel { get; set; }
+            public int HiVel { get; set; }
+            public short[][] Samples { get; set; } = Array.Empty<short[]>();
+        }
+
+        private class Voice
+        {
+            public bool Active;
+            public long Id;
+            public int NotaMidi;
+            public short[]? Data;
+            public int Position;
+            public float Gain;
+            public bool Choking;
+            public int ChokeSamplesLeft;
         }
     }
 }

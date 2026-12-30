@@ -23,9 +23,13 @@ namespace GTJDrumMobile
 #if DEBUG
     		builder.Logging.AddDebug();
 #endif
+            builder.Services.AddSingleton<KitImportService>();
+            builder.Services.AddSingleton<RecordingService>();
+            builder.Services.AddSingleton<DrumSessionService>();
 #if ANDROID
             builder.Services.AddSingleton<IAudioService, AudioService>();
             builder.Services.AddSingleton<IMidiService, MidiService>();
+            builder.Services.AddSingleton<IPlayAlongService, PlayAlongService>();
 #endif
             return builder.Build();
         }
