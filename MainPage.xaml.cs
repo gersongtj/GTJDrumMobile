@@ -1,11 +1,13 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using GTJDrumMobile.Models;
 using GTJDrumMobile.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.ApplicationModel;
+using Microsoft.Maui.ApplicationModel.DataTransfer;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Controls.Shapes;
 using Microsoft.Maui.Graphics;
@@ -38,9 +40,13 @@ namespace GTJDrumMobile
         private IMidiService? midiService;
         private IPlayAlongService? playAlongService;
         private KitImportService? kitImportService;
+        private RecordingService? recordingService;
 
         private IDispatcherTimer? timerPlayAlong;
+        private IDispatcherTimer? timerGravacao;
         private bool arrastandoProgresso = false;
+        private string? arquivoPcmGravacao;
+        private bool salvandoGravacao = false;
 
         private bool inicializado = false;
         private bool carregando = false;
@@ -92,6 +98,7 @@ namespace GTJDrumMobile
             midiService = services?.GetService<IMidiService>();
             playAlongService = services?.GetService<IPlayAlongService>();
             kitImportService = services?.GetService<KitImportService>() ?? new KitImportService();
+            recordingService = services?.GetService<RecordingService>() ?? new RecordingService();
 
             if (playAlongService != null)
             {
@@ -154,6 +161,12 @@ namespace GTJDrumMobile
             timerPlayAlong = Dispatcher.CreateTimer();
             timerPlayAlong.Interval = TimeSpan.FromMilliseconds(250);
             timerPlayAlong.Tick += TimerPlayAlong_Tick;
+
+            timerGravacao = Dispatcher.CreateTimer();
+            timerGravacao.Interval = TimeSpan.FromMilliseconds(250);
+            timerGravacao.Tick += TimerGravacao_Tick;
+
+            AtualizarListaGravacoes();
 
             // Aplica preferências salvas do metrônomo
             int bpmSalvo = Math.Clamp(Preferences.Default.Get(PrefMetronomoBpm, 120), 40, 240);
@@ -1401,6 +1414,284 @@ namespace GTJDrumMobile
             lblVelocity.Text = "Velocity: 100";
 
             audioService?.Reproduzir(notaKit, 100);
+        }
+
+        private async void Gravar_Clicked(object sender, EventArgs e)
+        {
+            if (audioService == null || recordingService == null || salvandoGravacao)
+                return;
+
+            if (!audioService.EstaGravando)
+            {
+                arquivoPcmGravacao = recordingService.CriarCaminhoPcmTemporario();
+                audioService.IniciarGravacaoPcm(arquivoPcmGravacao, swGravarMetronomo.IsToggled);
+
+                btnGravar.Text = "■ PARAR GRAVAÇÃO";
+                btnGravar.BackgroundColor = Color.FromArgb("#B88A14");
+                swGravarMetronomo.IsEnabled = false;
+                lblTempoGravacao.Text = "00:00";
+                lblStatusGravacao.Text = "Gravando áudio da bateria...";
+                lblStatusGravacao.TextColor = Color.FromArgb("#FF7777");
+                timerGravacao?.Start();
+            }
+            else
+            {
+                string? pcm = arquivoPcmGravacao;
+                arquivoPcmGravacao = null;
+                int sr = audioService.SampleRateAtual;
+
+                timerGravacao?.Stop();
+                audioService.PararGravacaoPcm();
+
+                salvandoGravacao = true;
+                btnGravar.IsEnabled = false;
+                btnGravar.Text = "SALVANDO WAV...";
+                btnGravar.BackgroundColor = Color.FromArgb("#3A4254");
+                lblStatusGravacao.Text = "Salvando arquivo WAV...";
+                lblStatusGravacao.TextColor = Color.FromArgb("#F5C542");
+
+                try
+                {
+                    if (string.IsNullOrEmpty(pcm))
+                        throw new InvalidOperationException("Arquivo temporário de gravação inválido.");
+
+                    var info = await recordingService.ConverterPcmParaWavAsync(
+                        pcm,
+                        sr,
+                        progresso: msg =>
+                        {
+                            MainThread.BeginInvokeOnMainThread(() => lblStatusGravacao.Text = msg);
+                        });
+
+                    lblStatusGravacao.Text = $"Salvo: {info.NomeArquivo} ({info.TamanhoFormatado})";
+                    lblStatusGravacao.TextColor = Color.FromArgb("#40D9A0");
+                    AtualizarListaGravacoes();
+                }
+                catch (Exception ex)
+                {
+                    lblStatusGravacao.Text = $"Erro ao salvar WAV: {ex.Message}";
+                    lblStatusGravacao.TextColor = Color.FromArgb("#FF7777");
+                    await DisplayAlert("Gravação", ex.Message, "OK");
+                }
+                finally
+                {
+                    salvandoGravacao = false;
+                    btnGravar.IsEnabled = true;
+                    btnGravar.Text = "● GRAVAR WAV";
+                    btnGravar.BackgroundColor = Color.FromArgb("#C93636");
+                    swGravarMetronomo.IsEnabled = true;
+                }
+            }
+        }
+
+        private void TimerGravacao_Tick(object? sender, EventArgs e)
+        {
+            if (audioService == null || !audioService.EstaGravando)
+                return;
+
+            lblTempoGravacao.Text = FormatarTempo(audioService.TempoGravacao);
+        }
+
+        private void AtualizarListaGravacoes()
+        {
+            listaGravacoes.Children.Clear();
+
+            var itens = recordingService?.ListarGravacoes() ?? new List<GravacaoInfo>();
+            if (itens.Count == 0)
+            {
+                listaGravacoes.Children.Add(new Label
+                {
+                    Text = "Nenhuma gravação salva ainda.",
+                    TextColor = Color.FromArgb("#9AA4B2"),
+                    FontSize = 12
+                });
+                return;
+            }
+
+            foreach (var grav in itens)
+            {
+                var item = grav;
+
+                var card = new Border
+                {
+                    BackgroundColor = Color.FromArgb("#1E222B"),
+                    Stroke = Color.FromArgb("#353B48"),
+                    StrokeThickness = 1,
+                    StrokeShape = new RoundRectangle { CornerRadius = 8 },
+                    Padding = new Thickness(10, 8)
+                };
+
+                var stack = new VerticalStackLayout { Spacing = 6 };
+
+                stack.Children.Add(new Label
+                {
+                    Text = item.NomeArquivo,
+                    TextColor = Colors.White,
+                    FontSize = 13,
+                    FontAttributes = FontAttributes.Bold,
+                    LineBreakMode = LineBreakMode.TailTruncation,
+                    MaxLines = 1
+                });
+
+                stack.Children.Add(new Label
+                {
+                    Text = $"{item.TamanhoFormatado} • {item.DataCriacao:dd/MM/yyyy HH:mm}",
+                    TextColor = Color.FromArgb("#9AA4B2"),
+                    FontSize = 11
+                });
+
+                var botoes = new Grid
+                {
+                    ColumnDefinitions = new ColumnDefinitionCollection
+                    {
+                        new ColumnDefinition(GridLength.Star),
+                        new ColumnDefinition(GridLength.Star),
+                        new ColumnDefinition(GridLength.Auto)
+                    },
+                    ColumnSpacing = 6
+                };
+
+                var btnOuvir = new Button
+                {
+                    Text = "▶ OUVIR",
+                    FontSize = 11,
+                    HeightRequest = 32,
+                    Padding = new Thickness(6, 0),
+                    BackgroundColor = CorAzulAtivo,
+                    TextColor = Colors.White
+                };
+                btnOuvir.Clicked += async (_, _) => await OuvirGravacaoAsync(item);
+                Grid.SetColumn(btnOuvir, 0);
+                botoes.Children.Add(btnOuvir);
+
+                var btnExportar = new Button
+                {
+                    Text = "EXPORTAR",
+                    FontSize = 11,
+                    HeightRequest = 32,
+                    Padding = new Thickness(6, 0),
+                    BackgroundColor = Color.FromArgb("#2B8A6E"),
+                    TextColor = Colors.White
+                };
+                btnExportar.Clicked += async (_, _) => await ExportarGravacaoAsync(item);
+                Grid.SetColumn(btnExportar, 1);
+                botoes.Children.Add(btnExportar);
+
+                var btnExcluir = new Button
+                {
+                    Text = "✕",
+                    FontSize = 12,
+                    WidthRequest = 36,
+                    HeightRequest = 32,
+                    Padding = new Thickness(0),
+                    BackgroundColor = Color.FromArgb("#4A2D33"),
+                    TextColor = Color.FromArgb("#FF9999")
+                };
+                btnExcluir.Clicked += async (_, _) => await ExcluirGravacaoAsync(item);
+                Grid.SetColumn(btnExcluir, 2);
+                botoes.Children.Add(btnExcluir);
+
+                stack.Children.Add(botoes);
+                card.Content = stack;
+                listaGravacoes.Children.Add(card);
+            }
+        }
+
+        private async Task OuvirGravacaoAsync(GravacaoInfo gravacao)
+        {
+            if (playAlongService == null)
+            {
+                await DisplayAlert("Reprodução", "Player de áudio indisponível nesta plataforma.", "OK");
+                return;
+            }
+
+            try
+            {
+                using var fs = File.OpenRead(gravacao.CaminhoCompleto);
+                await playAlongService.CarregarAsync(fs, gravacao.NomeArquivo);
+
+                lblPlayAlongFaixa.Text = gravacao.NomeArquivo;
+                lblPlayAlongFaixa.TextColor = Color.FromArgb("#40D9A0");
+
+                double totalSeg = Math.Max(1.0, playAlongService.DuracaoTotal.TotalSeconds);
+                sliderProgresso.Maximum = totalSeg;
+                sliderProgresso.Value = 0;
+                sliderProgresso.IsEnabled = true;
+
+                lblTempoAtual.Text = "00:00";
+                lblTempoTotal.Text = FormatarTempo(playAlongService.DuracaoTotal);
+
+                btnPlayPause.IsEnabled = true;
+                btnStopPlayAlong.IsEnabled = true;
+
+                playAlongService.Play();
+                timerPlayAlong?.Start();
+                btnPlayPause.Text = "⏸ PAUSE";
+                btnPlayPause.BackgroundColor = Color.FromArgb("#B88A14");
+            }
+            catch (Exception ex)
+            {
+                await DisplayAlert("Erro ao reproduzir", ex.Message, "OK");
+            }
+        }
+
+        private async Task ExportarGravacaoAsync(GravacaoInfo gravacao)
+        {
+            if (recordingService == null || !File.Exists(gravacao.CaminhoCompleto))
+            {
+                await DisplayAlert("Exportar", "Arquivo de gravação não encontrado.", "OK");
+                return;
+            }
+
+            string? acao = await DisplayActionSheet(
+                $"Exportar {gravacao.NomeArquivo}",
+                "Cancelar",
+                null,
+                "Compartilhar (WhatsApp, Drive, Arquivos...)",
+                "Salvar na pasta Music/GTJDrumMobile");
+
+            if (string.IsNullOrEmpty(acao) || acao == "Cancelar")
+                return;
+
+            try
+            {
+                if (acao.StartsWith("Compartilhar"))
+                {
+                    string mime = gravacao.NomeArquivo.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase)
+                        ? "audio/mpeg"
+                        : "audio/wav";
+
+                    await Share.Default.RequestAsync(new ShareFileRequest
+                    {
+                        Title = $"Exportar {gravacao.NomeArquivo}",
+                        File = new ShareFile(gravacao.CaminhoCompleto, mime)
+                    });
+                }
+                else
+                {
+                    string destino = await recordingService.ExportarParaPastaPublicaAsync(gravacao);
+                    await DisplayAlert("Exportado!", $"Arquivo salvo em:\n{destino}", "OK");
+                }
+            }
+            catch (Exception ex)
+            {
+                await DisplayAlert("Erro ao exportar", ex.Message, "OK");
+            }
+        }
+
+        private async Task ExcluirGravacaoAsync(GravacaoInfo gravacao)
+        {
+            bool confirmar = await DisplayAlert(
+                "Excluir gravação",
+                $"Deseja excluir '{gravacao.NomeArquivo}'?",
+                "Excluir",
+                "Cancelar");
+
+            if (!confirmar)
+                return;
+
+            recordingService?.ExcluirGravacao(gravacao.CaminhoCompleto);
+            AtualizarListaGravacoes();
         }
     }
 }

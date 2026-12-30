@@ -2,9 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
-using GroovyCodecs.Mp3;
-using GroovyCodecs.Types;
 using Microsoft.Maui.Storage;
 
 namespace GTJDrumMobile.Services
@@ -52,7 +51,10 @@ namespace GTJDrumMobile.Services
                 if (!Directory.Exists(pastaGravacoes))
                     return new List<GravacaoInfo>();
 
-                return Directory.GetFiles(pastaGravacoes, "*.mp3")
+                return Directory.GetFiles(pastaGravacoes)
+                    .Where(caminho =>
+                        caminho.EndsWith(".wav", StringComparison.OrdinalIgnoreCase) ||
+                        caminho.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase))
                     .Select(caminho => new FileInfo(caminho))
                     .OrderByDescending(fi => fi.CreationTimeUtc)
                     .Select(fi => new GravacaoInfo
@@ -80,10 +82,9 @@ namespace GTJDrumMobile.Services
             catch { }
         }
 
-        public async Task<GravacaoInfo> ConverterPcmParaMp3Async(
+        public async Task<GravacaoInfo> ConverterPcmParaWavAsync(
             string caminhoPcm,
             int sampleRate,
-            int bitrateKbps = 128,
             Action<string>? progresso = null)
         {
             return await Task.Run(() =>
@@ -99,65 +100,74 @@ namespace GTJDrumMobile.Services
                 }
 
                 Directory.CreateDirectory(pastaGravacoes);
-                string nomeMp3 = $"GTJDrum_{DateTime.Now:yyyyMMdd_HHmmss}.mp3";
-                string caminhoMp3 = Path.Combine(pastaGravacoes, nomeMp3);
+                string nomeWav = $"GTJDrum_{DateTime.Now:yyyyMMdd_HHmmss}.wav";
+                string caminhoWav = Path.Combine(pastaGravacoes, nomeWav);
 
-                var formato = new AudioFormat
-                {
-                    SampleRate = sampleRate,
-                    BitsPerSample = 16,
-                    Channels = 2,
-                    BlockAlign = 4,
-                    AverageBytesPerSecond = sampleRate * 4,
-                    BigEndian = false,
-                    IsFloatingPoint = false
-                };
+                // Garante alinhamento de frame stereo 16-bit (múltiplo de 4 bytes)
+                long totalBytesAlinhado = infoPcm.Length - (infoPcm.Length % 4);
+                int dataSize = (int)Math.Min(totalBytesAlinhado, int.MaxValue - 36);
 
-                var encoder = new Mp3Encoder(formato, bitrateKbps, 0, 5, false);
-                byte[] pcmBuf = new byte[encoder.PCMBufferSize];
-                byte[] mp3Buf = new byte[encoder.MP3BufferSize + 8192];
+                const short channels = 2;
+                const short bitsPerSample = 16;
+                const short blockAlign = channels * (bitsPerSample / 8);
+                int byteRate = sampleRate * blockAlign;
 
-                long totalBytes = infoPcm.Length;
-                long lidosTotal = 0;
+                byte[] buffer = new byte[65536];
+                long gravadosTotal = 0;
                 int ultimoPct = -1;
 
                 try
                 {
                     using var fsIn = File.OpenRead(caminhoPcm);
-                    using var fsOut = File.Create(caminhoMp3);
+                    using var fsOut = File.Create(caminhoWav);
+                    using var writer = new BinaryWriter(fsOut, Encoding.ASCII, leaveOpen: true);
 
-                    int lidos;
-                    while ((lidos = fsIn.Read(pcmBuf, 0, pcmBuf.Length)) > 0)
+                    // Cabeçalho RIFF/WAVE (44 bytes)
+                    writer.Write(Encoding.ASCII.GetBytes("RIFF"));
+                    writer.Write(36 + dataSize);
+                    writer.Write(Encoding.ASCII.GetBytes("WAVE"));
+                    writer.Write(Encoding.ASCII.GetBytes("fmt "));
+                    writer.Write(16);                // Subchunk1Size (PCM)
+                    writer.Write((short)1);          // AudioFormat (1 = PCM)
+                    writer.Write(channels);
+                    writer.Write(sampleRate);
+                    writer.Write(byteRate);
+                    writer.Write(blockAlign);
+                    writer.Write(bitsPerSample);
+                    writer.Write(Encoding.ASCII.GetBytes("data"));
+                    writer.Write(dataSize);
+                    writer.Flush();
+
+                    int restantes = dataSize;
+                    while (restantes > 0)
                     {
-                        // Garante alinhamento de frame stereo 16-bit (múltiplo de 4 bytes)
+                        int aLer = Math.Min(buffer.Length, restantes);
+                        int lidos = fsIn.Read(buffer, 0, aLer);
+                        if (lidos <= 0)
+                            break;
+
                         int alinhado = lidos - (lidos % 4);
                         if (alinhado <= 0)
                             break;
 
-                        int gerados = encoder.EncodeBuffer(pcmBuf, 0, alinhado, mp3Buf);
-                        if (gerados > 0)
-                            fsOut.Write(mp3Buf, 0, gerados);
+                        fsOut.Write(buffer, 0, alinhado);
+                        gravadosTotal += alinhado;
+                        restantes -= alinhado;
 
-                        lidosTotal += lidos;
-                        int pct = (int)Math.Clamp((lidosTotal * 100) / totalBytes, 0, 100);
-                        if (pct != ultimoPct && (pct % 5 == 0 || pct == 100))
+                        int pct = (int)Math.Clamp((gravadosTotal * 100) / dataSize, 0, 100);
+                        if (pct != ultimoPct && (pct % 10 == 0 || pct == 100))
                         {
                             ultimoPct = pct;
-                            progresso?.Invoke($"Convertendo para MP3... {pct}%");
+                            progresso?.Invoke($"Salvando WAV... {pct}%");
                         }
                     }
-
-                    int finais = encoder.EncodeFinish(mp3Buf);
-                    if (finais > 0)
-                        fsOut.Write(mp3Buf, 0, finais);
                 }
                 finally
                 {
-                    try { encoder.Close(); } catch { }
                     try { File.Delete(caminhoPcm); } catch { }
                 }
 
-                var fiOut = new FileInfo(caminhoMp3);
+                var fiOut = new FileInfo(caminhoWav);
                 return new GravacaoInfo
                 {
                     CaminhoCompleto = fiOut.FullName,
@@ -165,6 +175,60 @@ namespace GTJDrumMobile.Services
                     TamanhoBytes = fiOut.Length,
                     DataCriacao = fiOut.CreationTime
                 };
+            });
+        }
+
+        public async Task<string> ExportarParaPastaPublicaAsync(GravacaoInfo gravacao)
+        {
+            if (gravacao == null || !File.Exists(gravacao.CaminhoCompleto))
+                throw new FileNotFoundException("Arquivo de gravação não encontrado.");
+
+            return await Task.Run(() =>
+            {
+#if ANDROID
+                var context = Android.App.Application.Context;
+                if (Android.OS.Build.VERSION.SdkInt >= Android.OS.BuildVersionCodes.Q)
+                {
+                    var values = new Android.Content.ContentValues();
+                    values.Put(Android.Provider.MediaStore.IMediaColumns.DisplayName, gravacao.NomeArquivo);
+                    values.Put(Android.Provider.MediaStore.IMediaColumns.MimeType,
+                        gravacao.NomeArquivo.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase) ? "audio/mpeg" : "audio/wav");
+                    values.Put(Android.Provider.MediaStore.IMediaColumns.RelativePath,
+                        Path.Combine(Android.OS.Environment.DirectoryMusic ?? "Music", "GTJDrumMobile"));
+
+                    var resolver = context.ContentResolver
+                        ?? throw new InvalidOperationException("ContentResolver indisponível.");
+
+                    var uri = resolver.Insert(Android.Provider.MediaStore.Audio.Media.ExternalContentUri!, values)
+                        ?? throw new InvalidOperationException("Não foi possível criar o arquivo na pasta Music.");
+
+                    using var destino = resolver.OpenOutputStream(uri)
+                        ?? throw new InvalidOperationException("Não foi possível abrir o arquivo de destino.");
+                    using var origem = File.OpenRead(gravacao.CaminhoCompleto);
+                    origem.CopyTo(destino);
+                    destino.Flush();
+
+                    return $"Music/GTJDrumMobile/{gravacao.NomeArquivo}";
+                }
+                else
+                {
+                    string pasta = Path.Combine(
+                        context.GetExternalFilesDir(Android.OS.Environment.DirectoryMusic)?.AbsolutePath ?? pastaGravacoes,
+                        "GTJDrumMobile");
+                    Directory.CreateDirectory(pasta);
+                    string destino = Path.Combine(pasta, gravacao.NomeArquivo);
+                    File.Copy(gravacao.CaminhoCompleto, destino, overwrite: true);
+                    return destino;
+                }
+#else
+                string pasta = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.MyMusic),
+                    "GTJDrumMobile");
+                Directory.CreateDirectory(pasta);
+                string destino = Path.Combine(pasta, gravacao.NomeArquivo);
+                File.Copy(gravacao.CaminhoCompleto, destino, overwrite: true);
+                return destino;
+#endif
             });
         }
     }

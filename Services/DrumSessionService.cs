@@ -442,15 +442,14 @@ namespace GTJDrumMobile.Services
             Audio.PararGravacaoPcm();
 
             ConvertendoMp3 = true;
-            StatusGravacao = "Convertendo para MP3...";
+            StatusGravacao = "Salvando WAV...";
             EstadoAlterado?.Invoke();
 
             try
             {
-                var info = await Gravacoes.ConverterPcmParaMp3Async(
+                var info = await Gravacoes.ConverterPcmParaWavAsync(
                     pcm,
                     sr,
-                    bitrateKbps: 128,
                     progresso: msg =>
                     {
                         StatusGravacao = msg;
@@ -463,7 +462,7 @@ namespace GTJDrumMobile.Services
             }
             catch (Exception ex)
             {
-                StatusGravacao = $"Erro MP3: {ex.Message}";
+                StatusGravacao = $"Erro WAV: {ex.Message}";
                 return (false, ex.Message, null);
             }
             finally
