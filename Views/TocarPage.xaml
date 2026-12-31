@@ -1,0 +1,355 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage
+    xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+    x:Class="GTJDrumMobile.Views.TocarPage"
+    Title="Tocar"
+    BackgroundColor="#17191F">
+
+    <ScrollView>
+        <VerticalStackLayout Padding="16,14,16,24" Spacing="12">
+
+            <!-- CABEÇALHO -->
+            <Grid ColumnDefinitions="*,Auto" VerticalOptions="Center">
+                <VerticalStackLayout Grid.Column="0" Spacing="1">
+                    <Label
+                        Text="GTJ DRUM MOBILE"
+                        FontSize="22"
+                        FontAttributes="Bold"
+                        TextColor="White"/>
+                    <Label
+                        Text="VIRTUAL DRUM MODULE"
+                        FontSize="10"
+                        TextColor="#40D9A0"/>
+                </VerticalStackLayout>
+
+                <Border
+                    x:Name="badgeKit"
+                    Grid.Column="1"
+                    BackgroundColor="#1B5242"
+                    Stroke="#40D9A0"
+                    StrokeThickness="1"
+                    StrokeShape="RoundRectangle 14"
+                    Padding="10,6"
+                    VerticalOptions="Center">
+                    <Border.GestureRecognizers>
+                        <TapGestureRecognizer Tapped="IrParaKits_Tapped"/>
+                    </Border.GestureRecognizers>
+                    <Label
+                        x:Name="lblKitBadge"
+                        Text="Kit Padrão"
+                        TextColor="#7CF0C2"
+                        FontSize="11"
+                        FontAttributes="Bold"
+                        LineBreakMode="TailTruncation"
+                        MaxLines="1"/>
+                </Border>
+            </Grid>
+
+            <!-- STATUS MIDI RÁPIDO -->
+            <Border
+                BackgroundColor="#252A34"
+                Stroke="#353B48"
+                StrokeThickness="1"
+                StrokeShape="RoundRectangle 12"
+                Padding="12,10">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" VerticalOptions="Center">
+                    <BoxView
+                        x:Name="dotMidi"
+                        Grid.Column="0"
+                        WidthRequest="12"
+                        HeightRequest="12"
+                        CornerRadius="6"
+                        Color="#FF7777"
+                        VerticalOptions="Center"/>
+
+                    <Label
+                        x:Name="lblMidiStatus"
+                        Grid.Column="1"
+                        Text="Módulo desconectado"
+                        TextColor="#FF7777"
+                        FontSize="13"
+                        FontAttributes="Bold"
+                        VerticalOptions="Center"
+                        LineBreakMode="TailTruncation"
+                        MaxLines="1"/>
+
+                    <Button
+                        x:Name="btnConectar"
+                        Grid.Column="2"
+                        Text="CONECTAR"
+                        FontSize="11"
+                        Padding="12,0"
+                        HeightRequest="34"
+                        BackgroundColor="#2367D1"
+                        TextColor="White"
+                        Clicked="Conectar_Clicked"/>
+                </Grid>
+            </Border>
+
+            <!-- MONITOR DE BATIDAS -->
+            <Border
+                BackgroundColor="#252A34"
+                Stroke="#353B48"
+                StrokeThickness="1"
+                StrokeShape="RoundRectangle 12"
+                Padding="14">
+                <VerticalStackLayout Spacing="8">
+
+                    <Grid ColumnDefinitions="*,Auto">
+                        <Label
+                            Grid.Column="0"
+                            Text="MONITOR DE BATIDAS"
+                            TextColor="#9AA4B2"
+                            FontSize="11"
+                            FontAttributes="Bold"/>
+                        <Label
+                            x:Name="lblVelocity"
+                            Grid.Column="1"
+                            Text="Velocity: 0"
+                            TextColor="White"
+                            FontSize="12"
+                            FontAttributes="Bold"/>
+                    </Grid>
+
+                    <Label
+                        x:Name="lblNota"
+                        Text="Aguardando batidas..."
+                        TextColor="#40D9A0"
+                        FontSize="22"
+                        FontAttributes="Bold"
+                        LineBreakMode="TailTruncation"
+                        MaxLines="1"/>
+
+                    <ProgressBar
+                        x:Name="barVelocity"
+                        Progress="0"
+                        ProgressColor="#40D9A0"
+                        HeightRequest="6"/>
+
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" Margin="0,4,0,0">
+                        <Button
+                            x:Name="btnMidiLearn"
+                            Grid.Column="0"
+                            Text="APRENDER MIDI"
+                            FontSize="12"
+                            HeightRequest="38"
+                            BackgroundColor="#3A4254"
+                            TextColor="White"
+                            Clicked="MidiLearn_Clicked"/>
+
+                        <Button
+                            x:Name="btnCopiarMapa"
+                            Grid.Column="1"
+                            Text="COPIAR"
+                            FontSize="11"
+                            Padding="10,0"
+                            HeightRequest="38"
+                            BackgroundColor="#2367D1"
+                            TextColor="White"
+                            Clicked="CopiarMapa_Clicked"/>
+
+                        <Button
+                            x:Name="btnLimparMapa"
+                            Grid.Column="2"
+                            Text="LIMPAR"
+                            FontSize="11"
+                            Padding="10,0"
+                            HeightRequest="38"
+                            BackgroundColor="#3A4254"
+                            TextColor="#C7D0DD"
+                            Clicked="LimparMapa_Clicked"/>
+                    </Grid>
+
+                    <Label
+                        x:Name="lblLearnInfo"
+                        Text=""
+                        TextColor="#F5C542"
+                        FontSize="12"
+                        IsVisible="False"/>
+
+                    <BoxView HeightRequest="1" Color="#353B48" Margin="0,4,0,2"/>
+
+                    <!-- BELL AUTOMÁTICO POR VELOCITY -->
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <VerticalStackLayout Grid.Column="0" Spacing="1" VerticalOptions="Center">
+                            <Label
+                                Text="RIDE BELL AUTOMÁTICO"
+                                TextColor="White"
+                                FontSize="12"
+                                FontAttributes="Bold"/>
+                            <Label
+                                x:Name="lblAutoBellResumo"
+                                Text="Desativado • Acima de 120 dispara cúpula"
+                                TextColor="#9AA4B2"
+                                FontSize="10"
+                                LineBreakMode="TailTruncation"
+                                MaxLines="1"/>
+                        </VerticalStackLayout>
+
+                        <Switch
+                            x:Name="swAutoBell"
+                            Grid.Column="1"
+                            OnColor="#F5C542"
+                            ThumbColor="White"
+                            Toggled="AutoBell_Toggled"/>
+                    </Grid>
+
+                    <VerticalStackLayout
+                        x:Name="painelAutoBellConfig"
+                        IsVisible="False"
+                        Spacing="8"
+                        Margin="0,2,0,0">
+
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label
+                                Grid.Column="0"
+                                Text="Disparar cúpula a partir de:"
+                                TextColor="#C7D0DD"
+                                FontSize="11"
+                                VerticalOptions="Center"/>
+                            <Label
+                                x:Name="lblAutoBellThreshold"
+                                Grid.Column="1"
+                                Text="Velocity 120"
+                                TextColor="#F5C542"
+                                FontSize="12"
+                                FontAttributes="Bold"
+                                VerticalOptions="Center"/>
+                        </Grid>
+
+                        <Slider
+                            x:Name="sliderAutoBellThreshold"
+                            Minimum="80"
+                            Maximum="127"
+                            Value="120"
+                            MinimumTrackColor="#F5C542"
+                            ThumbColor="#F5C542"
+                            ValueChanged="AutoBellThreshold_ValueChanged"/>
+
+                        <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                            <Button
+                                x:Name="btnAutoBellRide"
+                                Grid.Column="0"
+                                Text="Ride: Auto"
+                                FontSize="10"
+                                HeightRequest="32"
+                                Padding="6,0"
+                                BackgroundColor="#1E222B"
+                                TextColor="#FFF0A8"
+                                Clicked="EscolherNotaRide_Clicked"/>
+                            <Button
+                                x:Name="btnAutoBellBell"
+                                Grid.Column="1"
+                                Text="Bell: Auto"
+                                FontSize="10"
+                                HeightRequest="32"
+                                Padding="6,0"
+                                BackgroundColor="#1E222B"
+                                TextColor="#FFE484"
+                                Clicked="EscolherNotaBell_Clicked"/>
+                        </Grid>
+
+                    </VerticalStackLayout>
+
+                </VerticalStackLayout>
+            </Border>
+
+            <!-- TÍTULO + TOGGLE VISUAL / GRADE -->
+            <VerticalStackLayout Spacing="6">
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" VerticalOptions="Center">
+                    <Label
+                        x:Name="lblPadsTitulo"
+                        Grid.Column="0"
+                        Text="BATERIA"
+                        TextColor="White"
+                        FontSize="16"
+                        FontAttributes="Bold"
+                        VerticalOptions="Center"
+                        LineBreakMode="TailTruncation"
+                        MaxLines="1"/>
+
+                    <Button
+                        x:Name="btnModoVisual"
+                        Grid.Column="1"
+                        Text="KIT VISUAL"
+                        FontSize="10"
+                        Padding="10,0"
+                        HeightRequest="30"
+                        CornerRadius="15"
+                        BackgroundColor="#2367D1"
+                        TextColor="White"
+                        Clicked="ModoVisual_Clicked"/>
+
+                    <Button
+                        x:Name="btnModoGrade"
+                        Grid.Column="2"
+                        Text="GRADE"
+                        FontSize="10"
+                        Padding="10,0"
+                        HeightRequest="30"
+                        CornerRadius="15"
+                        BackgroundColor="#1E222B"
+                        TextColor="#C7D0DD"
+                        Clicked="ModoGrade_Clicked"/>
+                </Grid>
+
+                <HorizontalStackLayout x:Name="legendaPads" Spacing="14" IsVisible="False">
+                    <HorizontalStackLayout Spacing="5">
+                        <BoxView WidthRequest="12" HeightRequest="12" CornerRadius="3" Color="#1F6F58" VerticalOptions="Center"/>
+                        <Label Text="Mapeado" TextColor="#40D9A0" FontSize="11" VerticalOptions="Center"/>
+                    </HorizontalStackLayout>
+                    <HorizontalStackLayout Spacing="5">
+                        <BoxView WidthRequest="12" HeightRequest="12" CornerRadius="3" Color="#2E3442" VerticalOptions="Center"/>
+                        <Label Text="Não mapeado" TextColor="#9AA4B2" FontSize="11" VerticalOptions="Center"/>
+                    </HorizontalStackLayout>
+                    <HorizontalStackLayout Spacing="5">
+                        <BoxView WidthRequest="12" HeightRequest="12" CornerRadius="3" Color="#B88A14" VerticalOptions="Center"/>
+                        <Label Text="Selecionado" TextColor="#F5C542" FontSize="11" VerticalOptions="Center"/>
+                    </HorizontalStackLayout>
+                </HorizontalStackLayout>
+
+                <Label
+                    x:Name="lblPadsDica"
+                    Text=""
+                    TextColor="#9AA4B2"
+                    FontSize="11"
+                    IsVisible="False"/>
+            </VerticalStackLayout>
+
+            <!-- LAYOUT VISUAL DA BATERIA -->
+            <Border
+                x:Name="containerKitVisual"
+                BackgroundColor="#1D2025"
+                Stroke="#353B48"
+                StrokeThickness="1"
+                StrokeShape="RoundRectangle 16"
+                Padding="0">
+                <Grid
+                    x:Name="gridPalcoBateria"
+                    SizeChanged="GridPalcoBateria_SizeChanged">
+                    <Image
+                        Source="drum_kit_topdown.jpg"
+                        Aspect="Fill"
+                        HorizontalOptions="Fill"
+                        VerticalOptions="Fill"
+                        InputTransparent="True"/>
+                    <AbsoluteLayout
+                        x:Name="palcoBateria"
+                        HorizontalOptions="Fill"
+                        VerticalOptions="Fill"/>
+                </Grid>
+            </Border>
+
+            <!-- GRADE DE PADS -->
+            <Grid
+                x:Name="gradePads"
+                ColumnDefinitions="*,*,*"
+                ColumnSpacing="8"
+                RowSpacing="8"
+                IsVisible="False"/>
+
+        </VerticalStackLayout>
+    </ScrollView>
+
+</ContentPage>

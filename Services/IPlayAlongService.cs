@@ -20,7 +20,9 @@ namespace GTJDrumMobile.Services
 
         event Action? FaixaFinalizada;
 
-        Task CarregarAsync(Stream stream, string nomeArquivo);
+        Task CarregarAsync(Stream stream, string nomeArquivo, Action<string>? progresso = null);
+
+        Task<BpmDetectionResult> DetectarBpmAsync();
 
         void Play();
 

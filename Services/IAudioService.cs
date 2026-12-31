@@ -1,9 +1,18 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using GTJDrumMobile.Models;
 
 namespace GTJDrumMobile.Services
 {
+    public interface IPlayAlongStreamSource : IDisposable
+    {
+        int SampleRate { get; }
+        long TotalFrames { get; }
+        int ReadStereo16(byte[] buffer, int maxBytes);
+        void SeekToFrame(long frame);
+    }
+
     public interface IAudioService
     {
         string UltimoInfoAudio { get; }
@@ -20,6 +29,8 @@ namespace GTJDrumMobile.Services
 
         float VolumeMaster { get; set; }
 
+        float CurvaVelocityExpoente { get; set; }
+
         bool MetronomoAtivo { get; set; }
 
         int MetronomoBpm { get; set; }
@@ -28,15 +39,43 @@ namespace GTJDrumMobile.Services
 
         float VolumeMetronomo { get; set; }
 
+        void SincronizarMetronomoComTempo(TimeSpan posicaoMusica, int offsetMs);
+
         void DefinirVolumeNota(int notaMidi, float volume);
 
-        void AplicarVolumesNotas(System.Collections.Generic.Dictionary<int, float> volumes);
+        void AplicarVolumesNotas(Dictionary<int, float> volumes);
 
+        // Play-Along integrado no mesmo mixer (garante sincronia e gravação da música!)
+        float VolumePlayAlong { get; set; }
+
+        bool PlayAlongTemFaixa { get; }
+
+        bool PlayAlongEstaTocando { get; }
+
+        TimeSpan PlayAlongDuracao { get; }
+
+        TimeSpan PlayAlongPosicao { get; }
+
+        event Action? PlayAlongFinalizado;
+
+        void ConfigurarPlayAlongSource(IPlayAlongStreamSource source);
+
+        void PlayAlongPlay();
+
+        void PlayAlongPause();
+
+        void PlayAlongStop();
+
+        void PlayAlongSeekTo(TimeSpan posicao);
+
+        void PlayAlongLimpar();
+
+        // Gravação PCM
         bool EstaGravando { get; }
 
         TimeSpan TempoGravacao { get; }
 
-        void IniciarGravacaoPcm(string caminhoArquivoPcm, bool incluirMetronomo);
+        void IniciarGravacaoPcm(string caminhoArquivoPcm, bool incluirMetronomo, bool incluirPlayAlong = true);
 
         void PararGravacaoPcm();
 

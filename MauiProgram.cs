@@ -1,5 +1,6 @@
 ﻿using Microsoft.Extensions.Logging;
 using GTJDrumMobile.Services;
+using GTJDrumMobile.Views;
 
 #if ANDROID
 using GTJDrumMobile.Platforms.Android.Services;
@@ -26,6 +27,12 @@ namespace GTJDrumMobile
             builder.Services.AddSingleton<KitImportService>();
             builder.Services.AddSingleton<RecordingService>();
             builder.Services.AddSingleton<DrumSessionService>();
+
+            builder.Services.AddTransient<TocarPage>();
+            builder.Services.AddTransient<KitsPage>();
+            builder.Services.AddTransient<MixerPage>();
+            builder.Services.AddTransient<GravarPage>();
+            builder.Services.AddTransient<ConfigPage>();
 #if ANDROID
             builder.Services.AddSingleton<IAudioService, AudioService>();
             builder.Services.AddSingleton<IMidiService, MidiService>();

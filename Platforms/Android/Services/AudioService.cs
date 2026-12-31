@@ -48,10 +48,14 @@ namespace GTJDrumMobile.Platforms.Android.Services
         private int batidaAtualCompasso = 0;
         private short[]? clickEmReproducao = null;
         private int clickPos = 0;
+        private volatile bool solicitarResetFaseMet = false;
+        private int alvoFramesAteProximoClick = 0;
+        private int alvoBatidaCompasso = 0;
 
         // Gravação PCM via ring buffer (zero I/O de disco na thread de áudio!)
         private volatile bool gravando = false;
         private volatile bool gravarMetronomo = false;
+        private volatile bool gravarPlayAlong = true;
         private long gravacaoFramesTotal = 0;
         private short[]? recRing;
         private int recWritePos = 0;
@@ -61,6 +65,301 @@ namespace GTJDrumMobile.Platforms.Android.Services
         private AutoResetEvent? recSignal;
         private FileStream? recStream;
         private readonly object recLock = new object();
+
+        // Play-Along PCM streaming via ring buffer (mixado no mesmo clock da bateria!)
+        private readonly object paLock = new object();
+        private volatile bool paTemFaixa = false;
+        private volatile bool paTocando = false;
+        private volatile bool paFeederRodando = false;
+        private volatile bool paEofArquivo = false;
+        private volatile float volumePlayAlong = 0.8f;
+        private int paSampleRate = 44100;
+        private long paTotalFrames = 0;
+        private long paFrameAtual = 0;
+        private double paFracPos = 0.0;
+        private short paLastL = 0, paLastR = 0;
+        private short[]? paRing;
+        private int paReadPos = 0;
+        private int paWritePos = 0;
+        private int paAvailable = 0;
+        private IPlayAlongStreamSource? paSource;
+        private Thread? paFeederThread;
+        private AutoResetEvent? paSignal;
+
+        public event Action? PlayAlongFinalizado;
+
+        public float VolumePlayAlong
+        {
+            get => volumePlayAlong;
+            set => volumePlayAlong = Math.Clamp(value, 0f, 1.5f);
+        }
+
+        public bool PlayAlongTemFaixa => paTemFaixa;
+
+        public bool PlayAlongEstaTocando => paTemFaixa && paTocando;
+
+        public TimeSpan PlayAlongDuracao
+        {
+            get
+            {
+                if (!paTemFaixa || paSampleRate <= 0)
+                    return TimeSpan.Zero;
+                return TimeSpan.FromSeconds(Interlocked.Read(ref paTotalFrames) / (double)paSampleRate);
+            }
+        }
+
+        public TimeSpan PlayAlongPosicao
+        {
+            get
+            {
+                if (!paTemFaixa || paSampleRate <= 0)
+                    return TimeSpan.Zero;
+                long frame = Math.Clamp(Interlocked.Read(ref paFrameAtual), 0, Interlocked.Read(ref paTotalFrames));
+                return TimeSpan.FromSeconds(frame / (double)paSampleRate);
+            }
+        }
+
+        public void ConfigurarPlayAlongSource(IPlayAlongStreamSource source)
+        {
+            PlayAlongLimpar();
+
+            if (source == null || source.SampleRate <= 0)
+                return;
+
+            lock (paLock)
+            {
+                paSource = source;
+                paSampleRate = source.SampleRate;
+                Interlocked.Exchange(ref paTotalFrames, Math.Max(0, source.TotalFrames));
+                Interlocked.Exchange(ref paFrameAtual, 0);
+                paFracPos = 0.0;
+                paLastL = 0;
+                paLastR = 0;
+                paEofArquivo = false;
+
+                // Ring buffer stereo 16-bit de ~2 segundos
+                paRing = new short[Math.Max(paSampleRate * 2 * 2, 65536)];
+                paReadPos = 0;
+                paWritePos = 0;
+                paAvailable = 0;
+                paTocando = false;
+                paTemFaixa = true;
+
+                paSignal = new AutoResetEvent(false);
+                paFeederRodando = true;
+                paFeederThread = new Thread(LoopLeitorPlayAlong)
+                {
+                    IsBackground = true,
+                    Name = "GTJDrumPlayAlongReader"
+                };
+                paFeederThread.Start();
+            }
+
+            paSignal?.Set();
+            _ = AquecerAsync();
+        }
+
+        public void PlayAlongPlay()
+        {
+            if (!paTemFaixa)
+                return;
+
+            lock (paLock)
+            {
+                if (paEofArquivo && paAvailable <= 0)
+                    SeekInternoPlayAlong(0);
+                paTocando = true;
+            }
+            paSignal?.Set();
+            _ = AquecerAsync();
+        }
+
+        public void PlayAlongPause()
+        {
+            lock (paLock)
+            {
+                paTocando = false;
+            }
+        }
+
+        public void PlayAlongStop()
+        {
+            lock (paLock)
+            {
+                paTocando = false;
+                SeekInternoPlayAlong(0);
+            }
+            paSignal?.Set();
+        }
+
+        public void PlayAlongSeekTo(TimeSpan posicao)
+        {
+            if (!paTemFaixa)
+                return;
+
+            lock (paLock)
+            {
+                long total = Interlocked.Read(ref paTotalFrames);
+                long alvo = (long)Math.Clamp(posicao.TotalSeconds * paSampleRate, 0, total);
+                SeekInternoPlayAlong(alvo);
+            }
+            paSignal?.Set();
+        }
+
+        private void SeekInternoPlayAlong(long frameAlvo)
+        {
+            if (paSource == null)
+                return;
+
+            try
+            {
+                paSource.SeekToFrame(frameAlvo);
+            }
+            catch { }
+
+            Interlocked.Exchange(ref paFrameAtual, frameAlvo);
+            paFracPos = 0.0;
+            paLastL = 0;
+            paLastR = 0;
+            paReadPos = 0;
+            paWritePos = 0;
+            paAvailable = 0;
+            paEofArquivo = false;
+        }
+
+        public void PlayAlongLimpar()
+        {
+            Thread? feeder;
+            AutoResetEvent? sig;
+            IPlayAlongStreamSource? src;
+
+            lock (paLock)
+            {
+                paTocando = false;
+                paTemFaixa = false;
+                paFeederRodando = false;
+                feeder = paFeederThread;
+                sig = paSignal;
+                paFeederThread = null;
+            }
+
+            sig?.Set();
+            try { feeder?.Join(1500); } catch { }
+
+            lock (paLock)
+            {
+                src = paSource;
+                paSource = null;
+                paRing = null;
+                paSignal = null;
+                paAvailable = 0;
+                paReadPos = 0;
+                paWritePos = 0;
+                paEofArquivo = false;
+                Interlocked.Exchange(ref paTotalFrames, 0);
+                Interlocked.Exchange(ref paFrameAtual, 0);
+            }
+
+            try { src?.Dispose(); } catch { }
+            try { sig?.Dispose(); } catch { }
+        }
+
+        private void LoopLeitorPlayAlong()
+        {
+            byte[] ioBuf = new byte[32768];
+            var sig = paSignal;
+
+            while (paFeederRodando)
+            {
+                int espacoLivre;
+                IPlayAlongStreamSource? src;
+                short[]? ring;
+                int wPos;
+                bool eof;
+
+                lock (paLock)
+                {
+                    src = paSource;
+                    ring = paRing;
+                    eof = paEofArquivo;
+                    espacoLivre = (src == null || ring == null || eof) ? 0 : (ring.Length - paAvailable);
+                    wPos = paWritePos;
+                }
+
+                if (src == null || ring == null || eof || espacoLivre < 4096)
+                {
+                    sig?.WaitOne(40);
+                    continue;
+                }
+
+                int maxBytes = Math.Min(ioBuf.Length, espacoLivre * 2);
+                maxBytes -= maxBytes % 4;
+                if (maxBytes <= 0)
+                {
+                    sig?.WaitOne(40);
+                    continue;
+                }
+
+                int lidos;
+                lock (paLock)
+                {
+                    if (paSource == null || paEofArquivo || !paFeederRodando)
+                        continue;
+
+                    try
+                    {
+                        lidos = paSource.ReadStereo16(ioBuf, maxBytes);
+                        if (paSource.SampleRate > 0 && paSource.SampleRate != paSampleRate)
+                            paSampleRate = paSource.SampleRate;
+                    }
+                    catch
+                    {
+                        paEofArquivo = true;
+                        continue;
+                    }
+
+                    if (lidos <= 0)
+                    {
+                        paEofArquivo = true;
+                        continue;
+                    }
+
+                    int alinhado = lidos - (lidos % 4);
+                    int shorts = alinhado / 2;
+                    int ringLen = ring.Length;
+
+                    // Evita gravar se houve seek concorrente: re-lê posição
+                    wPos = paWritePos;
+                    int primeiro = Math.Min(shorts, ringLen - wPos);
+                    Buffer.BlockCopy(ioBuf, 0, ring, wPos * 2, primeiro * 2);
+
+                    int resto = shorts - primeiro;
+                    if (resto > 0)
+                        Buffer.BlockCopy(ioBuf, primeiro * 2, ring, 0, resto * 2);
+
+                    paWritePos = (wPos + shorts) % ringLen;
+                    paAvailable += shorts;
+                }
+            }
+        }
+
+        private bool LerFramePlayAlong(out short l, out short r)
+        {
+            l = 0;
+            r = 0;
+            var ring = paRing;
+            if (ring == null || paAvailable < 2)
+                return false;
+
+            int ringLen = ring.Length;
+            int rPos = paReadPos;
+            l = ring[rPos];
+            r = ring[rPos + 1];
+            paReadPos = (rPos + 2) % ringLen;
+            paAvailable -= 2;
+            Interlocked.Increment(ref paFrameAtual);
+            return true;
+        }
 
         // Configuração de choke de chimbal
         private volatile int[] hihatStages = Array.Empty<int>();
@@ -75,6 +374,7 @@ namespace GTJDrumMobile.Platforms.Android.Services
         private volatile bool rodando = false;
         private volatile bool disposed = false;
         private volatile float volumeMaster = 1.0f;
+        private volatile float curvaVelocityExpoente = 1.0f;
 
         private int sampleRateAtual = WavLoader.SampleRateAlvo;
         private int bufferSolicitadoFrames = 128;
@@ -97,6 +397,12 @@ namespace GTJDrumMobile.Platforms.Android.Services
         {
             get => volumeMaster;
             set => volumeMaster = Math.Clamp(value, 0f, 1.5f);
+        }
+
+        public float CurvaVelocityExpoente
+        {
+            get => curvaVelocityExpoente;
+            set => curvaVelocityExpoente = Math.Clamp(value, 0.35f, 3.0f);
         }
 
         public bool MetronomoAtivo
@@ -140,6 +446,36 @@ namespace GTJDrumMobile.Platforms.Android.Services
             set => volumeMetronomo = Math.Clamp(value, 0f, 1.5f);
         }
 
+        public void SincronizarMetronomoComTempo(TimeSpan posicaoMusica, int offsetMs)
+        {
+            int sr = Math.Max(1, sampleRateAtual);
+            int bpm = Math.Clamp(metronomoBpm, 40, 240);
+            int comp = Math.Clamp(metronomoCompasso, 2, 12);
+            double beatSeg = 60.0 / bpm;
+
+            double tRel = posicaoMusica.TotalSeconds - (offsetMs / 1000.0);
+            double batidasPassadas = tRel / beatSeg;
+
+            double frac = batidasPassadas - Math.Floor(batidasPassadas);
+            if (frac < 0) frac += 1.0;
+
+            int batidaIndex = ((int)Math.Floor(batidasPassadas)) % comp;
+            if (batidaIndex < 0) batidaIndex += comp;
+
+            if (frac < 0.03)
+            {
+                alvoFramesAteProximoClick = 0;
+                alvoBatidaCompasso = batidaIndex;
+            }
+            else
+            {
+                alvoFramesAteProximoClick = (int)Math.Round((1.0 - frac) * beatSeg * sr);
+                alvoBatidaCompasso = (batidaIndex + 1) % comp;
+            }
+
+            solicitarResetFaseMet = true;
+        }
+
         public void DefinirVolumeNota(int notaMidi, float volume)
         {
             var novo = new Dictionary<int, float>(volumesNotas)
@@ -166,7 +502,7 @@ namespace GTJDrumMobile.Platforms.Android.Services
             }
         }
 
-        public void IniciarGravacaoPcm(string caminhoArquivoPcm, bool incluirMetronomo)
+        public void IniciarGravacaoPcm(string caminhoArquivoPcm, bool incluirMetronomo, bool incluirPlayAlong = true)
         {
             lock (recLock)
             {
@@ -185,6 +521,7 @@ namespace GTJDrumMobile.Platforms.Android.Services
                 recAvailable = 0;
                 Interlocked.Exchange(ref gravacaoFramesTotal, 0);
                 gravarMetronomo = incluirMetronomo;
+                gravarPlayAlong = incluirPlayAlong;
                 recSignal = new AutoResetEvent(false);
                 gravando = true;
 
@@ -362,6 +699,9 @@ namespace GTJDrumMobile.Platforms.Android.Services
 
         public void ConfigurarSampleRate(int sampleRate)
         {
+            if (gravando)
+                return;
+
             if (sampleRate != 44100 && sampleRate != 48000)
                 return;
 
@@ -380,7 +720,8 @@ namespace GTJDrumMobile.Platforms.Android.Services
 
         public void ConfigurarBuffer(int bufferFrames)
         {
-            bufferFrames = Math.Clamp(bufferFrames, 256, 2048);
+            int minSeguro = Math.Max(128, BufferNativoFrames);
+            bufferFrames = Math.Clamp(bufferFrames, minSeguro, 2048);
             bufferSolicitadoFrames = bufferFrames;
             ReiniciarAudioTrack();
         }
@@ -403,7 +744,7 @@ namespace GTJDrumMobile.Platforms.Android.Services
             int underruns = 0;
             try
             {
-                if (Build.VERSION.SdkInt >= BuildVersionCodes.N)
+                if (OperatingSystem.IsAndroidVersionAtLeast(24))
                     underruns = audioTrack.UnderrunCount;
             }
             catch { }
@@ -700,9 +1041,11 @@ namespace GTJDrumMobile.Platforms.Android.Services
             if (minBytes <= 0)
                 minBytes = 256 * 4 * 2;
 
-            // Tenta abrir no menor buffer solicitado (ex.: 32..1024 frames) para acionar FastMixer.
-            // O próprio Android ajusta para cima até o mínimo suportado pelo hardware.
-            int bytesSolicitados = Math.Max(bufferSolicitadoFrames, 32) * 4;
+            int minSeguro = Math.Max(128, BufferNativoFrames);
+            int alvoFrames = Math.Max(bufferSolicitadoFrames, minSeguro);
+
+            // Tenta abrir no buffer solicitado respeitando o burst nativo do hardware (evita distorção).
+            int bytesSolicitados = alvoFrames * 4;
             usandoMinFallback = false;
 
             AudioTrack? track = CriarAudioTrack(sr, bytesSolicitados);
@@ -720,28 +1063,25 @@ namespace GTJDrumMobile.Platforms.Android.Services
                 return;
             }
 
-            // Ajusta BufferSizeInFrames dinamicamente (API 24+) para tentar o valor pedido exato.
-            if (Build.VERSION.SdkInt >= BuildVersionCodes.N)
+            // Ajusta BufferSizeInFrames dinamicamente (API 24+) para o valor pedido exato.
+            if (OperatingSystem.IsAndroidVersionAtLeast(24))
             {
                 try
                 {
-                    track.SetBufferSizeInFrames(Math.Max(bufferSolicitadoFrames, 32));
+                    track.SetBufferSizeInFrames(alvoFrames);
                 }
                 catch { }
             }
 
             int realFrames = bytesSolicitados / 4;
-            if (Build.VERSION.SdkInt >= BuildVersionCodes.M)
-            {
-                try { realFrames = track.BufferSizeInFrames; } catch { }
-            }
+            try { realFrames = track.BufferSizeInFrames; } catch { }
 
-            bufferRealFrames = realFrames > 0 ? realFrames : bufferSolicitadoFrames;
+            bufferRealFrames = realFrames > 0 ? realFrames : alvoFrames;
 
-            // Bloco de mixagem estável (mínimo 128 frames evita engasgos/distorção da thread C#)
-            chunkFrames = Math.Clamp(Math.Min(bufferSolicitadoFrames, bufferRealFrames), 128, 256);
+            // Alinha o bloco de mixagem ao burst nativo do hardware (1 escrita por ciclo HAL = zero distorção).
+            chunkFrames = Math.Clamp(Math.Min(alvoFrames, bufferRealFrames), minSeguro, 512);
 
-            if (Build.VERSION.SdkInt >= BuildVersionCodes.O)
+            if (OperatingSystem.IsAndroidVersionAtLeast(26))
             {
                 try
                 {
@@ -775,10 +1115,16 @@ namespace GTJDrumMobile.Platforms.Android.Services
         {
             try
             {
-                var attrs = new AudioAttributes.Builder()!
+                var attrsBuilder = new AudioAttributes.Builder()!
                     .SetUsage(AudioUsageKind.Game)!
-                    .SetContentType(AudioContentType.Sonification)!
-                    .Build()!;
+                    .SetContentType(AudioContentType.Sonification)!;
+
+                if (OperatingSystem.IsAndroidVersionAtLeast(24))
+                {
+                    attrsBuilder.SetFlags(AudioFlags.LowLatency);
+                }
+
+                var attrs = attrsBuilder.Build()!;
 
                 var format = new AudioFormat.Builder()!
                     .SetEncoding(Encoding.Pcm16bit)!
@@ -792,7 +1138,7 @@ namespace GTJDrumMobile.Platforms.Android.Services
                     .SetBufferSizeInBytes(bufferBytes)!
                     .SetTransferMode(AudioTrackMode.Stream)!;
 
-                if (Build.VERSION.SdkInt >= BuildVersionCodes.O)
+                if (OperatingSystem.IsAndroidVersionAtLeast(26))
                 {
                     builder.SetPerformanceMode(AudioTrackPerformanceMode.LowLatency);
                 }
@@ -815,7 +1161,12 @@ namespace GTJDrumMobile.Platforms.Android.Services
             if (!banco.TryGetValue(notaMidi, out var zonas) || zonas.Length == 0)
                 return;
 
-            int zoneIdx = EscolherZona(zonas, velocity);
+            float velBruto = Math.Clamp(velocity / 127f, 0f, 1f);
+            float exp = Math.Clamp(curvaVelocityExpoente, 0.35f, 3.0f);
+            float velNorm = (float)Math.Pow(velBruto, exp);
+            int velEfetiva = Math.Clamp((int)Math.Round(velNorm * 127f), 1, 127);
+
+            int zoneIdx = EscolherZona(zonas, velEfetiva);
             var zona = zonas[zoneIdx];
             if (zona.Samples.Length == 0)
                 return;
@@ -830,7 +1181,6 @@ namespace GTJDrumMobile.Platforms.Android.Services
 
             short[] pcm = zona.Samples[rr];
 
-            float velNorm = Math.Clamp(velocity / 127f, 0f, 1f);
             float ganho = zonas.Length > 1
                 ? 0.45f + 0.55f * velNorm
                 : (float)Math.Pow(velNorm, 1.25);
@@ -947,11 +1297,16 @@ namespace GTJDrumMobile.Platforms.Android.Services
             catch { }
 
             float[] mixFloat = new float[blocoFrames * 2];
+            float[] recFloat = new float[blocoFrames * 2];
             short[] mixOut = new short[blocoFrames * 2];
+            short[] recOut = new short[blocoFrames * 2];
 
             while (rodando)
             {
                 Array.Clear(mixFloat, 0, mixFloat.Length);
+                bool estaGravando = gravando;
+                bool incPa = gravarPlayAlong;
+                bool incMet = gravarMetronomo;
 
                 lock (voiceLock)
                 {
@@ -999,21 +1354,86 @@ namespace GTJDrumMobile.Platforms.Android.Services
                     }
                 }
 
-                // Soft-limiter leve para evitar distorção/clipping quando várias peças somam
+                // Aplica volume master da bateria
                 float ganhoMaster = 0.88f * volumeMaster;
-                for (int i = 0; i < mixOut.Length; i++)
+                for (int i = 0; i < mixFloat.Length; i++)
                     mixFloat[i] *= ganhoMaster;
 
-                // Captura limpa (bateria sem metrônomo) se a gravação não incluir metrônomo
-                if (gravando && !gravarMetronomo)
+                // Copia bateria para o barramento de gravação antes de misturar música/metrônomo
+                if (estaGravando)
+                    Array.Copy(mixFloat, recFloat, mixFloat.Length);
+
+                // Mixa Play-Along PCM com reamostragem linear (zero drift com a bateria!)
+                bool terminouFaixa = false;
+                if (paTemFaixa && paTocando)
                 {
-                    LimitarParaInt16(mixFloat, mixOut);
-                    EmpilharParaGravacao(mixOut);
+                    float volPa = volumePlayAlong;
+                    double step = paSampleRate / (double)Math.Max(1, sampleRateAtual);
+                    bool precisaAlimentar = false;
+
+                    lock (paLock)
+                    {
+                        if (paTemFaixa && paTocando)
+                        {
+                            for (int f = 0; f < blocoFrames; f++)
+                            {
+                                while (paFracPos >= 1.0)
+                                {
+                                    if (!LerFramePlayAlong(out short nl, out short nr))
+                                    {
+                                        if (paEofArquivo)
+                                        {
+                                            paTocando = false;
+                                            SeekInternoPlayAlong(0);
+                                            terminouFaixa = true;
+                                            break;
+                                        }
+                                        // Underrun momentâneo do disco: segura último valor
+                                        break;
+                                    }
+                                    paLastL = nl;
+                                    paLastR = nr;
+                                    paFracPos -= 1.0;
+                                }
+
+                                if (!paTocando)
+                                    break;
+
+                                float pl = paLastL * volPa;
+                                float pr = paLastR * volPa;
+                                mixFloat[f * 2] += pl;
+                                mixFloat[f * 2 + 1] += pr;
+
+                                if (estaGravando && incPa)
+                                {
+                                    recFloat[f * 2] += pl;
+                                    recFloat[f * 2 + 1] += pr;
+                                }
+
+                                paFracPos += step;
+                            }
+
+                            if (paRing != null && paAvailable < paRing.Length / 2 && !paEofArquivo)
+                                precisaAlimentar = true;
+                        }
+                    }
+
+                    if (precisaAlimentar)
+                        paSignal?.Set();
                 }
 
                 // Metrônomo com precisão de sample (independente do Volume Bateria)
                 if (metronomoAtivo)
                 {
+                    if (solicitarResetFaseMet)
+                    {
+                        solicitarResetFaseMet = false;
+                        framesAteProximoClick = alvoFramesAteProximoClick;
+                        batidaAtualCompasso = alvoBatidaCompasso;
+                        clickEmReproducao = null;
+                        clickPos = 0;
+                    }
+
                     int srAtual = sampleRateAtual;
                     int bpmAtual = Math.Clamp(metronomoBpm, 40, 240);
                     int framesPorBatida = Math.Max(1, (srAtual * 60) / bpmAtual);
@@ -1039,6 +1459,13 @@ namespace GTJDrumMobile.Platforms.Android.Services
                                 float c = clickEmReproducao[clickPos] * volClick;
                                 mixFloat[f * 2] += c;
                                 mixFloat[f * 2 + 1] += c;
+
+                                if (estaGravando && incMet)
+                                {
+                                    recFloat[f * 2] += c;
+                                    recFloat[f * 2 + 1] += c;
+                                }
+
                                 clickPos++;
                             }
                             else
@@ -1053,10 +1480,14 @@ namespace GTJDrumMobile.Platforms.Android.Services
 
                 LimitarParaInt16(mixFloat, mixOut);
 
-                if (gravando && gravarMetronomo)
+                if (estaGravando)
                 {
-                    EmpilharParaGravacao(mixOut);
+                    LimitarParaInt16(recFloat, recOut);
+                    EmpilharParaGravacao(recOut);
                 }
+
+                if (terminouFaixa)
+                    Task.Run(() => PlayAlongFinalizado?.Invoke());
 
                 var track = audioTrack;
                 if (track == null)
@@ -1115,6 +1546,8 @@ namespace GTJDrumMobile.Platforms.Android.Services
                 return;
 
             disposed = true;
+            PlayAlongLimpar();
+            PararGravacaoPcm();
             lock (trackLock)
             {
                 PararAudioTrackInterno();

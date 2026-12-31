@@ -1,0 +1,227 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage
+    xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+    x:Class="GTJDrumMobile.Views.ConfigPage"
+    Title="Config"
+    BackgroundColor="#17191F">
+
+    <ScrollView>
+        <VerticalStackLayout Padding="16,14,16,24" Spacing="14">
+
+            <Label
+                Text="CONFIGURAÇÕES"
+                FontSize="22"
+                FontAttributes="Bold"
+                TextColor="White"/>
+
+            <!-- CONEXÃO MIDI -->
+            <Border
+                BackgroundColor="#252A34"
+                Stroke="#353B48"
+                StrokeThickness="1"
+                StrokeShape="RoundRectangle 12"
+                Padding="14">
+                <VerticalStackLayout Spacing="10">
+
+                    <Label
+                        Text="CONEXÃO MIDI"
+                        TextColor="#9AA4B2"
+                        FontSize="11"
+                        FontAttributes="Bold"/>
+
+                    <Label
+                        x:Name="lblStatus"
+                        Text="Módulo desconectado"
+                        TextColor="#FF7777"
+                        FontSize="14"
+                        FontAttributes="Bold"/>
+
+                    <Button
+                        x:Name="btnConectar"
+                        Text="CONECTAR MÓDULO"
+                        BackgroundColor="#2367D1"
+                        TextColor="White"
+                        Clicked="Conectar_Clicked"/>
+
+                    <Border
+                        x:Name="boxDiagMidi"
+                        BackgroundColor="#1A1D24"
+                        Stroke="#2E3442"
+                        StrokeShape="RoundRectangle 8"
+                        Padding="10"
+                        IsVisible="False">
+                        <Label
+                            x:Name="lblDiagnostico"
+                            Text=""
+                            TextColor="#B8C2D1"
+                            FontSize="11"/>
+                    </Border>
+
+                </VerticalStackLayout>
+            </Border>
+
+            <!-- ÁUDIO & LATÊNCIA -->
+            <Border
+                BackgroundColor="#252A34"
+                Stroke="#353B48"
+                StrokeThickness="1"
+                StrokeShape="RoundRectangle 12"
+                Padding="14">
+                <VerticalStackLayout Spacing="10">
+
+                    <Grid ColumnDefinitions="*,Auto">
+                        <Label
+                            Grid.Column="0"
+                            Text="ÁUDIO &amp; LATÊNCIA"
+                            TextColor="#9AA4B2"
+                            FontSize="11"
+                            FontAttributes="Bold"
+                            VerticalOptions="Center"/>
+
+                        <Button
+                            Grid.Column="1"
+                            Text="ATUALIZAR"
+                            FontSize="10"
+                            Padding="10,4"
+                            HeightRequest="28"
+                            BackgroundColor="#343B4A"
+                            TextColor="#C7D0DD"
+                            Clicked="AtualizarAudioDiag_Clicked"/>
+                    </Grid>
+
+                    <Label Text="Sample Rate" TextColor="#C7D0DD" FontSize="12"/>
+
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                        <Button
+                            x:Name="btnSr44100"
+                            Grid.Column="0"
+                            Text="44.1 kHz"
+                            FontSize="13"
+                            HeightRequest="38"
+                            BackgroundColor="#1E222B"
+                            TextColor="White"
+                            CornerRadius="19"
+                            CommandParameter="44100"
+                            Clicked="SampleRate_Clicked"/>
+
+                        <Button
+                            x:Name="btnSr48000"
+                            Grid.Column="1"
+                            Text="48 kHz"
+                            FontSize="13"
+                            HeightRequest="38"
+                            BackgroundColor="#1E222B"
+                            TextColor="White"
+                            CornerRadius="19"
+                            CommandParameter="48000"
+                            Clicked="SampleRate_Clicked"/>
+                    </Grid>
+
+                    <Label Text="Buffer (samples)" TextColor="#C7D0DD" FontSize="12"/>
+
+                    <Grid ColumnDefinitions="*,*,*,*,*" ColumnSpacing="6">
+                        <Button x:Name="btnBuf256" Grid.Column="0" Text="256" FontSize="12" Padding="0" HeightRequest="36" BackgroundColor="#1E222B" TextColor="White" CornerRadius="18" CommandParameter="256" Clicked="Buffer_Clicked"/>
+                        <Button x:Name="btnBuf384" Grid.Column="1" Text="384" FontSize="12" Padding="0" HeightRequest="36" BackgroundColor="#1E222B" TextColor="White" CornerRadius="18" CommandParameter="384" Clicked="Buffer_Clicked"/>
+                        <Button x:Name="btnBuf512" Grid.Column="2" Text="512" FontSize="12" Padding="0" HeightRequest="36" BackgroundColor="#1E222B" TextColor="White" CornerRadius="18" CommandParameter="512" Clicked="Buffer_Clicked"/>
+                        <Button x:Name="btnBuf768" Grid.Column="3" Text="768" FontSize="12" Padding="0" HeightRequest="36" BackgroundColor="#1E222B" TextColor="White" CornerRadius="18" CommandParameter="768" Clicked="Buffer_Clicked"/>
+                        <Button x:Name="btnBuf1024" Grid.Column="4" Text="1024" FontSize="12" Padding="0" HeightRequest="36" BackgroundColor="#1E222B" TextColor="White" CornerRadius="18" CommandParameter="1024" Clicked="Buffer_Clicked"/>
+                    </Grid>
+
+                    <Border
+                        BackgroundColor="#1A1D24"
+                        Stroke="#2E3442"
+                        StrokeShape="RoundRectangle 8"
+                        Padding="10">
+                        <Label
+                            x:Name="lblAudioDiag"
+                            Text="Aguardando inicialização de áudio..."
+                            TextColor="#B8C2D1"
+                            FontSize="11"/>
+                    </Border>
+
+                </VerticalStackLayout>
+            </Border>
+
+            <!-- CURVA DE VELOCITY -->
+            <Border
+                BackgroundColor="#252A34"
+                Stroke="#353B48"
+                StrokeThickness="1"
+                StrokeShape="RoundRectangle 12"
+                Padding="14">
+                <VerticalStackLayout Spacing="10">
+
+                    <Grid ColumnDefinitions="*,Auto">
+                        <Label
+                            Grid.Column="0"
+                            Text="CURVA DE VELOCITY"
+                            TextColor="#9AA4B2"
+                            FontSize="11"
+                            FontAttributes="Bold"
+                            VerticalOptions="Center"/>
+                        <Label
+                            x:Name="lblCurvaValor"
+                            Grid.Column="1"
+                            Text="Linear (1.00)"
+                            TextColor="#40D9A0"
+                            FontSize="12"
+                            FontAttributes="Bold"
+                            VerticalOptions="Center"/>
+                    </Grid>
+
+                    <Label
+                        Text="Ajusta a resposta de força das batidas da bateria (toques leves vs. fortes):"
+                        TextColor="#9AA4B2"
+                        FontSize="11"/>
+
+                    <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="6">
+                        <Button x:Name="btnCurvaSuave" Grid.Column="0" Text="Suave" FontSize="11" Padding="0" HeightRequest="34" CornerRadius="17" BackgroundColor="#1E222B" TextColor="White" CommandParameter="0.60" Clicked="CurvaPreset_Clicked"/>
+                        <Button x:Name="btnCurvaLinear" Grid.Column="1" Text="Linear" FontSize="11" Padding="0" HeightRequest="34" CornerRadius="17" BackgroundColor="#2367D1" TextColor="White" CommandParameter="1.00" Clicked="CurvaPreset_Clicked"/>
+                        <Button x:Name="btnCurvaNatural" Grid.Column="2" Text="Natural" FontSize="11" Padding="0" HeightRequest="34" CornerRadius="17" BackgroundColor="#1E222B" TextColor="White" CommandParameter="1.40" Clicked="CurvaPreset_Clicked"/>
+                        <Button x:Name="btnCurvaForte" Grid.Column="3" Text="Forte" FontSize="11" Padding="0" HeightRequest="34" CornerRadius="17" BackgroundColor="#1E222B" TextColor="White" CommandParameter="1.90" Clicked="CurvaPreset_Clicked"/>
+                    </Grid>
+
+                    <Slider
+                        x:Name="sliderCurvaVelocity"
+                        Minimum="0.40"
+                        Maximum="2.50"
+                        Value="1.00"
+                        MinimumTrackColor="#40D9A0"
+                        ThumbColor="#40D9A0"
+                        ValueChanged="CurvaVelocity_ValueChanged"/>
+
+                    <Border
+                        BackgroundColor="#1A1D24"
+                        Stroke="#2E3442"
+                        StrokeShape="RoundRectangle 8"
+                        Padding="10,8">
+                        <Label
+                            x:Name="lblCurvaPreview"
+                            Text="Leve (40) → 40  •  Médio (80) → 80  •  Forte (127) → 127"
+                            TextColor="#B8C2D1"
+                            FontSize="11"
+                            HorizontalTextAlignment="Center"/>
+                    </Border>
+
+                </VerticalStackLayout>
+            </Border>
+
+            <!-- SOBRE -->
+            <Border
+                BackgroundColor="#252A34"
+                Stroke="#353B48"
+                StrokeThickness="1"
+                StrokeShape="RoundRectangle 12"
+                Padding="14">
+                <VerticalStackLayout Spacing="4">
+                    <Label Text="SOBRE" TextColor="#9AA4B2" FontSize="11" FontAttributes="Bold"/>
+                    <Label Text="GTJDrumMobile v1.0" TextColor="White" FontSize="14" FontAttributes="Bold"/>
+                    <Label Text="Módulo de bateria eletrônica via USB MIDI com suporte a kits SFZ multi-velocity, metrônomo, play-along integrado e gravação MP3/WAV." TextColor="#9AA4B2" FontSize="12"/>
+                </VerticalStackLayout>
+            </Border>
+
+        </VerticalStackLayout>
+    </ScrollView>
+
+</ContentPage>

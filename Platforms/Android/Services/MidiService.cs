@@ -42,12 +42,14 @@ namespace GTJDrumMobile.Platforms.Android.Services
             midiManager = context.GetSystemService(Context.MidiService) as MidiManager;
             usbManager = context.GetSystemService(Context.UsbService) as UsbManager;
 
-            if (midiManager != null && Build.VERSION.SdkInt >= BuildVersionCodes.M)
+            if (midiManager != null)
             {
                 deviceCallback = new DrumDeviceCallback(this);
-                midiManager.RegisterDeviceCallback(
-                    deviceCallback,
-                    new Handler(Looper.MainLooper));
+                var looper = Looper.MainLooper ?? Looper.MyLooper();
+                var handler = looper != null ? new Handler(looper) : null;
+#pragma warning disable CA1422 // Compatibilidade com Android 6–12 (API 23–32)
+                midiManager.RegisterDeviceCallback(deviceCallback, handler);
+#pragma warning restore CA1422
             }
         }
 
@@ -72,7 +74,9 @@ namespace GTJDrumMobile.Platforms.Android.Services
 
             try
             {
+#pragma warning disable CA1422 // Compatibilidade com Android 6–12 (API 23–32)
                 var dispositivos = midiManager.GetDevices();
+#pragma warning restore CA1422
 
                 if (dispositivos == null || dispositivos.Length == 0)
                 {
@@ -177,10 +181,11 @@ namespace GTJDrumMobile.Platforms.Android.Services
             var tcs = new TaskCompletionSource<MidiDevice?>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
 
+            var looper = Looper.MainLooper ?? Looper.MyLooper();
             midiManager.OpenDevice(
                 info,
                 new DeviceOpenedListener(tcs),
-                new Handler(Looper.MainLooper));
+                looper != null ? new Handler(looper) : null);
 
             var concluida = await Task.WhenAny(tcs.Task, Task.Delay(TimeoutAberturaMs));
             if (concluida != tcs.Task)

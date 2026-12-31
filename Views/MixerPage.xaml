@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage
+    xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+    x:Class="GTJDrumMobile.Views.MixerPage"
+    Title="Mixer"
+    BackgroundColor="#17191F">
+
+    <ScrollView>
+        <VerticalStackLayout Padding="16,14,16,24" Spacing="14">
+
+            <Label
+                Text="MIXER &amp; METRÔNOMO"
+                FontSize="22"
+                FontAttributes="Bold"
+                TextColor="White"/>
+
+            <!-- VOLUMES PRINCIPAIS -->
+            <Border
+                BackgroundColor="#252A34"
+                Stroke="#353B48"
+                StrokeThickness="1"
+                StrokeShape="RoundRectangle 12"
+                Padding="14">
+                <VerticalStackLayout Spacing="10">
+
+                    <Label
+                        Text="VOLUMES PRINCIPAIS"
+                        TextColor="#9AA4B2"
+                        FontSize="11"
+                        FontAttributes="Bold"/>
+
+                    <VerticalStackLayout Spacing="2">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label Grid.Column="0" Text="Bateria" TextColor="White" FontSize="13"/>
+                            <Label x:Name="lblVolBateria" Grid.Column="1" Text="100%" TextColor="#40D9A0" FontSize="13" FontAttributes="Bold"/>
+                        </Grid>
+                        <Slider x:Name="sliderVolBateria" Minimum="0" Maximum="1.5" Value="1.0" MinimumTrackColor="#40D9A0" ThumbColor="#40D9A0" ValueChanged="VolBateria_ValueChanged"/>
+                    </VerticalStackLayout>
+
+                    <VerticalStackLayout Spacing="2">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label Grid.Column="0" Text="Metrônomo" TextColor="White" FontSize="13"/>
+                            <Label x:Name="lblVolMetronomo" Grid.Column="1" Text="80%" TextColor="#F5C542" FontSize="13" FontAttributes="Bold"/>
+                        </Grid>
+                        <Slider x:Name="sliderVolMetronomo" Minimum="0" Maximum="1.5" Value="0.8" MinimumTrackColor="#F5C542" ThumbColor="#F5C542" ValueChanged="VolMetronomo_ValueChanged"/>
+                    </VerticalStackLayout>
+
+                </VerticalStackLayout>
+            </Border>
+
+            <!-- METRÔNOMO -->
+            <Border
+                BackgroundColor="#252A34"
+                Stroke="#353B48"
+                StrokeThickness="1"
+                StrokeShape="RoundRectangle 12"
+                Padding="14">
+                <VerticalStackLayout Spacing="10">
+
+                    <Grid ColumnDefinitions="*,Auto">
+                        <Label Grid.Column="0" Text="METRÔNOMO" TextColor="#9AA4B2" FontSize="11" FontAttributes="Bold" VerticalOptions="Center"/>
+                        <Label x:Name="lblBpm" Grid.Column="1" Text="120 BPM" TextColor="#F5C542" FontSize="16" FontAttributes="Bold" VerticalOptions="Center"/>
+                    </Grid>
+
+                    <Button
+                        x:Name="btnMetronomo"
+                        Text="▶ LIGAR METRÔNOMO"
+                        BackgroundColor="#3A4254"
+                        TextColor="White"
+                        Clicked="Metronomo_Clicked"/>
+
+                    <Grid ColumnDefinitions="*,*,*,*,*" ColumnSpacing="6">
+                        <Button Grid.Column="0" Text="-5" FontSize="12" Padding="0" HeightRequest="34" BackgroundColor="#1E222B" TextColor="White" CommandParameter="-5" Clicked="AjustarBpm_Clicked"/>
+                        <Button Grid.Column="1" Text="-1" FontSize="12" Padding="0" HeightRequest="34" BackgroundColor="#1E222B" TextColor="White" CommandParameter="-1" Clicked="AjustarBpm_Clicked"/>
+                        <Button Grid.Column="2" Text="TAP" FontSize="12" Padding="0" HeightRequest="34" BackgroundColor="#2367D1" TextColor="White" Clicked="TapTempo_Clicked"/>
+                        <Button Grid.Column="3" Text="+1" FontSize="12" Padding="0" HeightRequest="34" BackgroundColor="#1E222B" TextColor="White" CommandParameter="1" Clicked="AjustarBpm_Clicked"/>
+                        <Button Grid.Column="4" Text="+5" FontSize="12" Padding="0" HeightRequest="34" BackgroundColor="#1E222B" TextColor="White" CommandParameter="5" Clicked="AjustarBpm_Clicked"/>
+                    </Grid>
+
+                    <Slider x:Name="sliderBpm" Minimum="40" Maximum="240" Value="120" MinimumTrackColor="#F5C542" ThumbColor="#F5C542" ValueChanged="Bpm_ValueChanged"/>
+
+                    <Grid ColumnDefinitions="Auto,*,*,*" ColumnSpacing="6">
+                        <Label Grid.Column="0" Text="Compasso:" TextColor="#C7D0DD" FontSize="12" VerticalOptions="Center"/>
+                        <Button x:Name="btnComp4" Grid.Column="1" Text="4/4" FontSize="12" Padding="0" HeightRequest="32" BackgroundColor="#2367D1" TextColor="White" CommandParameter="4" Clicked="Compasso_Clicked"/>
+                        <Button x:Name="btnComp3" Grid.Column="2" Text="3/4" FontSize="12" Padding="0" HeightRequest="32" BackgroundColor="#1E222B" TextColor="White" CommandParameter="3" Clicked="Compasso_Clicked"/>
+                        <Button x:Name="btnComp6" Grid.Column="3" Text="6/8" FontSize="12" Padding="0" HeightRequest="32" BackgroundColor="#1E222B" TextColor="White" CommandParameter="6" Clicked="Compasso_Clicked"/>
+                    </Grid>
+
+                </VerticalStackLayout>
+            </Border>
+
+            <!-- MIXER POR PEÇA -->
+            <Border
+                BackgroundColor="#252A34"
+                Stroke="#353B48"
+                StrokeThickness="1"
+                StrokeShape="RoundRectangle 12"
+                Padding="14">
+                <VerticalStackLayout Spacing="10">
+
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <Label Grid.Column="0" Text="MIXER POR PEÇA" TextColor="#9AA4B2" FontSize="11" FontAttributes="Bold" VerticalOptions="Center"/>
+                        <Button
+                            Grid.Column="1"
+                            Text="RESET 100%"
+                            FontSize="10"
+                            Padding="10,2"
+                            HeightRequest="28"
+                            BackgroundColor="#3A4254"
+                            TextColor="#C7D0DD"
+                            Clicked="ResetMixer_Clicked"/>
+                    </Grid>
+
+                    <Label
+                        x:Name="lblMixerInfo"
+                        Text="Ajuste o volume de cada peça (salvo por kit):"
+                        TextColor="#9AA4B2"
+                        FontSize="11"/>
+
+                    <VerticalStackLayout
+                        x:Name="listaMixerPecas"
+                        Spacing="8"/>
+
+                </VerticalStackLayout>
+            </Border>
+
+        </VerticalStackLayout>
+    </ScrollView>
+
+</ContentPage>

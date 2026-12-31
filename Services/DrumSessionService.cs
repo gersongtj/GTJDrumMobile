@@ -25,6 +25,14 @@ namespace GTJDrumMobile.Services
         private const string PrefMetronomoComp = "gtj_met_comp";
         private const string PrefVolMetronomo = "gtj_vol_met";
         private const string PrefGravarMetronomo = "gtj_gravar_met";
+        private const string PrefGravarPlayAlong = "gtj_gravar_pa";
+        private const string PrefCurvaVelocity = "gtj_curva_velocity";
+        private const string PrefModoVisualPads = "gtj_modo_visual_pads";
+        private const string PrefAutoBellAtivo = "gtj_auto_bell_ativo";
+        private const string PrefAutoBellThreshold = "gtj_auto_bell_threshold";
+        private const string PrefAutoBellNotaRide = "gtj_auto_bell_ride";
+        private const string PrefAutoBellNotaBell = "gtj_auto_bell_bell";
+        private const string PrefMetronomoComMusica = "gtj_met_com_musica";
 
         public static readonly (int Nota, string Nome, string Arquivo)[] KitPadrao =
         {
@@ -59,6 +67,7 @@ namespace GTJDrumMobile.Services
 
         public int IndiceCamadas { get; private set; } = 1; // 0=3, 1=6, 2=todas
         public bool IncluirMetronomoNaGravacao { get; private set; } = false;
+        public bool IncluirPlayAlongNaGravacao { get; private set; } = true;
 
         public volatile Dictionary<int, int> MapaNotasAtivo = new Dictionary<int, int>();
         public Dictionary<int, string> LabelsAtivos { get; private set; } = new Dictionary<int, string>();
@@ -67,13 +76,23 @@ namespace GTJDrumMobile.Services
         public bool MidiLearnAtivo { get; set; }
         public int? PadSelecionadoParaLearn { get; set; }
 
-        public bool ConvertendoMp3 { get; private set; }
-        public string StatusGravacao { get; private set; } = string.Empty;
+        public bool SalvandoGravacao { get; private set; }
+        public string StatusGravacao { get; private set; } = "Pronto para gravar em WAV";
         private string? arquivoPcmAtual;
 
         public double VolumeBateriaPref { get; private set; } = 1.0;
         public double VolumePlayAlongPref { get; private set; } = 0.8;
         public double VolumeMetronomoPref { get; private set; } = 0.8;
+        public double CurvaVelocityPref { get; private set; } = 1.0;
+        public bool ModoVisualPadsPref { get; private set; } = true;
+        public bool AutoBellAtivo { get; private set; } = false;
+        public int AutoBellThreshold { get; private set; } = 120;
+        public int AutoBellNotaRideConfig { get; private set; } = -1; // -1 = auto-detecta do kit
+        public int AutoBellNotaBellConfig { get; private set; } = -1; // -1 = auto-detecta do kit
+        public bool TocarMetronomoComMusica { get; private set; } = false;
+        public int OffsetBatidaMusicaMs { get; private set; } = 0;
+        public string StatusBpmMusica { get; private set; } = "Carregue uma música para detectar o BPM";
+        private bool metronomoIniciadoPelaMusica = false;
         public int BpmPref { get; private set; } = 120;
         public int CompassoPref { get; private set; } = 4;
 
@@ -82,6 +101,7 @@ namespace GTJDrumMobile.Services
         public event Action? MapaAlterado;
         public event Action? GravacoesAlteradas;
         public event Action<string, int, int, bool>? NotaTocada; // nome, notaMidi, velocity, mapeadaViaLearn
+        public event Action<int, int>? PadDisparado; // notaKit, velocity
         public event Action<bool, string>? ConexaoMidiAlterada;
 
         public DrumSessionService(
@@ -113,19 +133,29 @@ namespace GTJDrumMobile.Services
 
             IndiceCamadas = Math.Clamp(Preferences.Default.Get(PrefCamadasIdx, 1), 0, 2);
             IncluirMetronomoNaGravacao = Preferences.Default.Get(PrefGravarMetronomo, false);
+            IncluirPlayAlongNaGravacao = Preferences.Default.Get(PrefGravarPlayAlong, true);
+            StatusGravacao = "Pronto para gravar em WAV";
             VolumeBateriaPref = Math.Clamp(Preferences.Default.Get(PrefVolBateria, 1.0), 0.0, 1.5);
             VolumePlayAlongPref = Math.Clamp(Preferences.Default.Get(PrefVolPlayAlong, 0.8), 0.0, 1.0);
             VolumeMetronomoPref = Math.Clamp(Preferences.Default.Get(PrefVolMetronomo, 0.8), 0.0, 1.5);
+            CurvaVelocityPref = Math.Clamp(Preferences.Default.Get(PrefCurvaVelocity, 1.0), 0.35, 3.0);
+            ModoVisualPadsPref = Preferences.Default.Get(PrefModoVisualPads, true);
+            AutoBellAtivo = Preferences.Default.Get(PrefAutoBellAtivo, false);
+            AutoBellThreshold = Math.Clamp(Preferences.Default.Get(PrefAutoBellThreshold, 120), 60, 127);
+            AutoBellNotaRideConfig = Preferences.Default.Get(PrefAutoBellNotaRide, -1);
+            AutoBellNotaBellConfig = Preferences.Default.Get(PrefAutoBellNotaBell, -1);
+            TocarMetronomoComMusica = Preferences.Default.Get(PrefMetronomoComMusica, false);
             BpmPref = Math.Clamp(Preferences.Default.Get(PrefMetronomoBpm, 120), 40, 240);
             CompassoPref = Preferences.Default.Get(PrefMetronomoComp, 4);
 
             if (Audio != null)
             {
                 int srSalvo = Preferences.Default.Get(PrefSampleRate, Audio.SampleRateNativo);
-                int bufSalvo = Preferences.Default.Get(PrefBufferFrames, Math.Max(256, Audio.BufferNativoFrames));
-                if (bufSalvo < 256)
+                int minSeguro = Math.Max(256, Audio.BufferNativoFrames);
+                int bufSalvo = Preferences.Default.Get(PrefBufferFrames, minSeguro);
+                if (bufSalvo < minSeguro)
                 {
-                    bufSalvo = 256;
+                    bufSalvo = minSeguro;
                     Preferences.Default.Set(PrefBufferFrames, bufSalvo);
                 }
                 if (srSalvo != Audio.SampleRateNativo && bufSalvo < 512)
@@ -137,6 +167,7 @@ namespace GTJDrumMobile.Services
                 Audio.ConfigurarSampleRate(srSalvo);
                 Audio.ConfigurarBuffer(bufSalvo);
                 Audio.VolumeMaster = (float)VolumeBateriaPref;
+                Audio.CurvaVelocityExpoente = (float)CurvaVelocityPref;
                 Audio.MetronomoBpm = BpmPref;
                 Audio.MetronomoCompasso = CompassoPref;
                 Audio.VolumeMetronomo = (float)VolumeMetronomoPref;
@@ -180,10 +211,16 @@ namespace GTJDrumMobile.Services
                 EstadoAlterado?.Invoke();
         }
 
-        public async Task SetSampleRateAsync(int novaTaxa)
+        public async Task<(bool Ok, string Mensagem)> SetSampleRateAsync(int novaTaxa)
         {
-            if (Audio == null || Audio.SampleRateAtual == novaTaxa)
-                return;
+            if (Audio == null)
+                return (false, "Serviço de áudio indisponível.");
+
+            if (Audio.EstaGravando)
+                return (false, "Pare a gravação antes de alterar o Sample Rate.");
+
+            if (Audio.SampleRateAtual == novaTaxa)
+                return (true, string.Empty);
 
             Preferences.Default.Set(PrefSampleRate, novaTaxa);
             Audio.ConfigurarSampleRate(novaTaxa);
@@ -193,6 +230,8 @@ namespace GTJDrumMobile.Services
                 await CarregarKitImportadoAsync(KitSelecionado);
             else
                 await CarregarKitPadraoAsync();
+
+            return (true, string.Empty);
         }
 
         public void SetBufferFrames(int novoBuffer)
@@ -232,6 +271,100 @@ namespace GTJDrumMobile.Services
             Preferences.Default.Set(PrefVolMetronomo, valor);
         }
 
+        public void SetCurvaVelocity(double expoente)
+        {
+            expoente = Math.Clamp(expoente, 0.35, 3.0);
+            CurvaVelocityPref = expoente;
+            if (Audio != null)
+                Audio.CurvaVelocityExpoente = (float)expoente;
+            Preferences.Default.Set(PrefCurvaVelocity, expoente);
+        }
+
+        public void SetModoVisualPads(bool visual)
+        {
+            ModoVisualPadsPref = visual;
+            Preferences.Default.Set(PrefModoVisualPads, visual);
+        }
+
+        public void SetAutoBellAtivo(bool ativo)
+        {
+            AutoBellAtivo = ativo;
+            Preferences.Default.Set(PrefAutoBellAtivo, ativo);
+        }
+
+        public void SetAutoBellThreshold(int threshold)
+        {
+            AutoBellThreshold = Math.Clamp(threshold, 60, 127);
+            Preferences.Default.Set(PrefAutoBellThreshold, AutoBellThreshold);
+        }
+
+        public void SetAutoBellNotaRide(int nota)
+        {
+            AutoBellNotaRideConfig = nota;
+            Preferences.Default.Set(PrefAutoBellNotaRide, nota);
+        }
+
+        public void SetAutoBellNotaBell(int nota)
+        {
+            AutoBellNotaBellConfig = nota;
+            Preferences.Default.Set(PrefAutoBellNotaBell, nota);
+        }
+
+        public (int Ride, int Bell) ResolverNotasAutoBell()
+        {
+            var labels = LabelsAtivos;
+            var mapeadas = MapaNotasAtivo.Values.ToHashSet();
+
+            int ride = AutoBellNotaRideConfig >= 0 && labels.ContainsKey(AutoBellNotaRideConfig)
+                ? AutoBellNotaRideConfig
+                : DetectarNotaPorPalavras(labels, mapeadas, 51, new[] { "ride corpo", "ride_corpo", "ride 1 - tip", "ride" }, excluirBell: true);
+
+            int bell = AutoBellNotaBellConfig >= 0 && labels.ContainsKey(AutoBellNotaBellConfig)
+                ? AutoBellNotaBellConfig
+                : DetectarNotaPorPalavras(labels, mapeadas, 53, new[] { "cupula", "cúpula", "bell" }, excluirBell: false);
+
+            return (ride, bell);
+        }
+
+        private static int DetectarNotaPorPalavras(
+            Dictionary<int, string> labels,
+            HashSet<int> mapeadas,
+            int fallback,
+            string[] palavras,
+            bool excluirBell)
+        {
+            if (labels.ContainsKey(fallback) && mapeadas.Contains(fallback))
+                return fallback;
+
+            foreach (var p in palavras)
+            {
+                var hit = labels.FirstOrDefault(kv =>
+                    mapeadas.Contains(kv.Key) &&
+                    kv.Value.Contains(p, StringComparison.OrdinalIgnoreCase) &&
+                    (!excluirBell || (!kv.Value.Contains("bell", StringComparison.OrdinalIgnoreCase) &&
+                                      !kv.Value.Contains("cupula", StringComparison.OrdinalIgnoreCase) &&
+                                      !kv.Value.Contains("cúpula", StringComparison.OrdinalIgnoreCase))));
+                if (!string.IsNullOrEmpty(hit.Value))
+                    return hit.Key;
+            }
+
+            if (labels.ContainsKey(fallback))
+                return fallback;
+
+            foreach (var p in palavras)
+            {
+                var hit = labels.FirstOrDefault(kv =>
+                    kv.Value.Contains(p, StringComparison.OrdinalIgnoreCase) &&
+                    (!excluirBell || (!kv.Value.Contains("bell", StringComparison.OrdinalIgnoreCase) &&
+                                      !kv.Value.Contains("cupula", StringComparison.OrdinalIgnoreCase) &&
+                                      !kv.Value.Contains("cúpula", StringComparison.OrdinalIgnoreCase))));
+                if (!string.IsNullOrEmpty(hit.Value))
+                    return hit.Key;
+            }
+
+            return -1;
+        }
+
         public void SetBpm(int bpm)
         {
             bpm = Math.Clamp(bpm, 40, 240);
@@ -265,6 +398,94 @@ namespace GTJDrumMobile.Services
         {
             IncluirMetronomoNaGravacao = incluir;
             Preferences.Default.Set(PrefGravarMetronomo, incluir);
+        }
+
+        public void SetIncluirPlayAlongNaGravacao(bool incluir)
+        {
+            IncluirPlayAlongNaGravacao = incluir;
+            Preferences.Default.Set(PrefGravarPlayAlong, incluir);
+        }
+
+        public void SetTocarMetronomoComMusica(bool ativo)
+        {
+            TocarMetronomoComMusica = ativo;
+            Preferences.Default.Set(PrefMetronomoComMusica, ativo);
+
+            if (Audio == null)
+                return;
+
+            // Se a música já está tocando, liga/desliga o metrônomo sincronizado em tempo real!
+            if (PlayAlong?.EstaTocando == true)
+            {
+                if (ativo)
+                {
+                    Audio.MetronomoBpm = BpmPref;
+                    Audio.SincronizarMetronomoComTempo(PlayAlong.PosicaoAtual, OffsetBatidaMusicaMs);
+                    Audio.MetronomoAtivo = true;
+                    metronomoIniciadoPelaMusica = true;
+                }
+                else if (metronomoIniciadoPelaMusica)
+                {
+                    Audio.MetronomoAtivo = false;
+                    metronomoIniciadoPelaMusica = false;
+                }
+            }
+            EstadoAlterado?.Invoke();
+        }
+
+        public void SetOffsetBatidaMusicaMs(int offsetMs)
+        {
+            OffsetBatidaMusicaMs = Math.Clamp(offsetMs, -1500, 1500);
+            if (Audio != null && PlayAlong?.EstaTocando == true && Audio.MetronomoAtivo)
+            {
+                Audio.SincronizarMetronomoComTempo(PlayAlong.PosicaoAtual, OffsetBatidaMusicaMs);
+            }
+        }
+
+        public void SetStatusBpmMusica(string status)
+        {
+            StatusBpmMusica = status;
+            EstadoAlterado?.Invoke();
+        }
+
+        public void AoIniciarPlayAlong()
+        {
+            if (Audio == null)
+                return;
+
+            if (TocarMetronomoComMusica && PlayAlong != null)
+            {
+                Audio.MetronomoBpm = BpmPref;
+                Audio.SincronizarMetronomoComTempo(PlayAlong.PosicaoAtual, OffsetBatidaMusicaMs);
+                Audio.MetronomoAtivo = true;
+                metronomoIniciadoPelaMusica = true;
+                EstadoAlterado?.Invoke();
+            }
+        }
+
+        public void AoPararOuPausarPlayAlong()
+        {
+            if (Audio != null && metronomoIniciadoPelaMusica)
+            {
+                Audio.MetronomoAtivo = false;
+                metronomoIniciadoPelaMusica = false;
+                EstadoAlterado?.Invoke();
+            }
+        }
+
+        public void SincronizarMetronomoAposSeek()
+        {
+            if (Audio != null && PlayAlong != null && metronomoIniciadoPelaMusica && Audio.MetronomoAtivo)
+            {
+                Audio.SincronizarMetronomoComTempo(PlayAlong.PosicaoAtual, OffsetBatidaMusicaMs);
+            }
+        }
+
+        public event Action<GravacaoInfo>? PlayAlongCarregadoDaGravacao;
+
+        public void NotificarPlayAlongCarregado(GravacaoInfo gravacao)
+        {
+            PlayAlongCarregadoDaGravacao?.Invoke(gravacao);
         }
 
         public async Task CarregarKitPadraoAsync()
@@ -415,19 +636,57 @@ namespace GTJDrumMobile.Services
             MapaAlterado?.Invoke();
         }
 
-        public async Task<(bool Ok, string Mensagem)> IniciarGravacaoAsync()
+        public void AplicarMapaPuxado(Dictionary<int, int> mapa)
+        {
+            MapaNotasAtivo = new Dictionary<int, int>(mapa);
+            Kits.SalvarMapaNotas(IdKitAtivo, MapaNotasAtivo);
+            MapaAlterado?.Invoke();
+        }
+
+        public void ReproduzirPad(int notaKit, int velocity = 100)
+        {
+            Audio?.Reproduzir(notaKit, velocity);
+            PadDisparado?.Invoke(notaKit, velocity);
+        }
+
+        public async Task ExcluirKitAtivoAsync()
+        {
+            if (KitSelecionado == null || Carregando)
+                return;
+
+            Kits.ExcluirKit(KitSelecionado.Id);
+            await CarregarKitPadraoAsync();
+        }
+
+        public (bool Ok, string Mensagem) IniciarGravacao()
         {
             if (Audio == null)
                 return (false, "Serviço de áudio indisponível.");
 
-            if (Audio.EstaGravando || ConvertendoMp3)
+            if (Audio.EstaGravando || SalvandoGravacao)
                 return (false, "Gravação já está em andamento.");
 
+            // Para qualquer prévia de gravação em reprodução antes de começar a gravar.
+            Gravacoes.PararPreview();
+
+            // Se houver música carregada no Play-Along e opção marcada, já inicia junto!
+            if (IncluirPlayAlongNaGravacao && PlayAlong != null && PlayAlong.TemFaixaCarregada && !PlayAlong.EstaTocando)
+            {
+                PlayAlong.Play();
+                AoIniciarPlayAlong();
+            }
+            else if (TocarMetronomoComMusica && PlayAlong != null && PlayAlong.EstaTocando)
+            {
+                AoIniciarPlayAlong();
+            }
+
             arquivoPcmAtual = Gravacoes.CriarCaminhoPcmTemporario();
-            Audio.IniciarGravacaoPcm(arquivoPcmAtual, IncluirMetronomoNaGravacao);
-            StatusGravacao = "Gravando...";
+            Audio.IniciarGravacaoPcm(arquivoPcmAtual, IncluirMetronomoNaGravacao, IncluirPlayAlongNaGravacao);
+            StatusGravacao = IncluirPlayAlongNaGravacao && PlayAlong?.TemFaixaCarregada == true
+                ? "Gravando bateria + música..."
+                : "Gravando áudio da bateria...";
             EstadoAlterado?.Invoke();
-            return (true, "Gravação iniciada!");
+            return (true, StatusGravacao);
         }
 
         public async Task<(bool Ok, string Mensagem, GravacaoInfo? Info)> PararGravacaoAsync()
@@ -441,7 +700,14 @@ namespace GTJDrumMobile.Services
 
             Audio.PararGravacaoPcm();
 
-            ConvertendoMp3 = true;
+            // Ao parar a gravação, para também a música do Play-Along (stop + volta ao início).
+            if (PlayAlong != null && PlayAlong.TemFaixaCarregada && PlayAlong.EstaTocando)
+            {
+                PlayAlong.Stop();
+            }
+            AoPararOuPausarPlayAlong();
+
+            SalvandoGravacao = true;
             StatusGravacao = "Salvando WAV...";
             EstadoAlterado?.Invoke();
 
@@ -467,7 +733,43 @@ namespace GTJDrumMobile.Services
             }
             finally
             {
-                ConvertendoMp3 = false;
+                SalvandoGravacao = false;
+                EstadoAlterado?.Invoke();
+            }
+        }
+
+        public async Task<(bool Ok, string Mensagem, GravacaoInfo? Info)> ConverterWavParaMp3Async(GravacaoInfo wav)
+        {
+            if (SalvandoGravacao)
+                return (false, "Aguarde a conversão atual terminar.", null);
+
+            SalvandoGravacao = true;
+            StatusGravacao = $"Convertendo {wav.NomeArquivo} para MP3...";
+            EstadoAlterado?.Invoke();
+
+            try
+            {
+                var info = await Gravacoes.ConverterWavParaMp3Async(
+                    wav,
+                    bitrateKbps: 128,
+                    progresso: msg =>
+                    {
+                        StatusGravacao = msg;
+                        MainThread.BeginInvokeOnMainThread(() => EstadoAlterado?.Invoke());
+                    });
+
+                StatusGravacao = $"Convertido: {info.NomeArquivo} ({info.TamanhoFormatado})";
+                GravacoesAlteradas?.Invoke();
+                return (true, StatusGravacao, info);
+            }
+            catch (Exception ex)
+            {
+                StatusGravacao = $"Erro ao converter: {ex.Message}";
+                return (false, ex.Message, null);
+            }
+            finally
+            {
+                SalvandoGravacao = false;
                 EstadoAlterado?.Invoke();
             }
         }
@@ -493,6 +795,7 @@ namespace GTJDrumMobile.Services
 
                 string nomeAlvo = LabelsAtivos.TryGetValue(alvo, out var n) ? n : $"N{alvo}";
                 MapaAlterado?.Invoke();
+                PadDisparado?.Invoke(alvo, velocity);
                 NotaTocada?.Invoke($"{nomeAlvo} (N{notaMidi}→{alvo})", notaMidi, velocity, true);
                 return;
             }
@@ -500,11 +803,31 @@ namespace GTJDrumMobile.Services
             var mapa = MapaNotasAtivo;
             int notaParaTocar = mapa.TryGetValue(notaMidi, out int mapeada) ? mapeada : notaMidi;
 
-            Audio?.Reproduzir(notaParaTocar, velocity);
+            bool viaAutoBell = false;
+            if (AutoBellAtivo && velocity >= AutoBellThreshold)
+            {
+                var (rideNota, bellNota) = ResolverNotasAutoBell();
+                if (rideNota >= 0 && bellNota >= 0 && notaParaTocar == rideNota && bellNota != rideNota)
+                {
+                    notaParaTocar = bellNota;
+                    viaAutoBell = true;
+                }
+            }
 
-            string nome = LabelsAtivos.TryGetValue(notaParaTocar, out var lbl)
-                ? (notaParaTocar != notaMidi ? $"{lbl} (N{notaMidi}→{notaParaTocar})" : lbl)
-                : $"Nota MIDI: {notaMidi}";
+            Audio?.Reproduzir(notaParaTocar, velocity);
+            PadDisparado?.Invoke(notaParaTocar, velocity);
+
+            string nome;
+            if (LabelsAtivos.TryGetValue(notaParaTocar, out var lbl))
+            {
+                nome = viaAutoBell
+                    ? $"{lbl} (AUTO BELL N{notaMidi}→{notaParaTocar})"
+                    : (notaParaTocar != notaMidi ? $"{lbl} (N{notaMidi}→{notaParaTocar})" : lbl);
+            }
+            else
+            {
+                nome = $"Nota MIDI: {notaMidi}";
+            }
 
             NotaTocada?.Invoke(nome, notaMidi, velocity, false);
         }

@@ -3,12 +3,53 @@
     x:Class="GTJDrumMobile.AppShell"
     xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
     xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
-    xmlns:local="clr-namespace:GTJDrumMobile"
-    Title="GTJDrumMobile">
+    xmlns:views="clr-namespace:GTJDrumMobile.Views"
+    Title="GTJDrumMobile"
+    BackgroundColor="#17191F"
+    Shell.BackgroundColor="#17191F"
+    Shell.ForegroundColor="White"
+    Shell.TitleColor="White"
+    Shell.NavBarIsVisible="False"
+    Shell.TabBarBackgroundColor="#1E222B"
+    Shell.TabBarForegroundColor="#40D9A0"
+    Shell.TabBarTitleColor="#40D9A0"
+    Shell.TabBarUnselectedColor="#8E99AB">
 
-    <ShellContent
-        Title="Home"
-        ContentTemplate="{DataTemplate local:MainPage}"
-        Route="MainPage" />
+    <TabBar>
+        <Tab Title="Tocar" Icon="tab_tocar.png">
+            <ShellContent
+                Title="Tocar"
+                ContentTemplate="{DataTemplate views:TocarPage}"
+                Route="TocarPage" />
+        </Tab>
+
+        <Tab Title="Kits" Icon="tab_kits.png">
+            <ShellContent
+                Title="Kits"
+                ContentTemplate="{DataTemplate views:KitsPage}"
+                Route="KitsPage" />
+        </Tab>
+
+        <Tab Title="Mixer" Icon="tab_mixer.png">
+            <ShellContent
+                Title="Mixer"
+                ContentTemplate="{DataTemplate views:MixerPage}"
+                Route="MixerPage" />
+        </Tab>
+
+        <Tab Title="Gravar" Icon="tab_gravar.png">
+            <ShellContent
+                Title="Gravar"
+                ContentTemplate="{DataTemplate views:GravarPage}"
+                Route="GravarPage" />
+        </Tab>
+
+        <Tab Title="Config" Icon="tab_config.png">
+            <ShellContent
+                Title="Config"
+                ContentTemplate="{DataTemplate views:ConfigPage}"
+                Route="ConfigPage" />
+        </Tab>
+    </TabBar>
 
 </Shell>

@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage
+    xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+    x:Class="GTJDrumMobile.Views.KitsPage"
+    Title="Kits"
+    BackgroundColor="#17191F">
+
+    <ScrollView>
+        <VerticalStackLayout Padding="16,14,16,24" Spacing="14">
+
+            <Label
+                Text="KITS DE BATERIA"
+                FontSize="22"
+                FontAttributes="Bold"
+                TextColor="White"/>
+
+            <!-- KIT ATIVO -->
+            <Border
+                BackgroundColor="#252A34"
+                Stroke="#353B48"
+                StrokeThickness="1"
+                StrokeShape="RoundRectangle 12"
+                Padding="14">
+                <VerticalStackLayout Spacing="10">
+
+                    <Label
+                        Text="KIT ATIVO"
+                        TextColor="#9AA4B2"
+                        FontSize="11"
+                        FontAttributes="Bold"/>
+
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <Border
+                            Grid.Column="0"
+                            BackgroundColor="#1B5242"
+                            Stroke="#40D9A0"
+                            StrokeThickness="1.5"
+                            StrokeShape="RoundRectangle 10"
+                            Padding="12,10">
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="TrocarKit_Clicked"/>
+                            </Border.GestureRecognizers>
+                            <VerticalStackLayout Spacing="1" VerticalOptions="Center">
+                                <Label
+                                    x:Name="lblKitAtivoNome"
+                                    Text="Kit Padrão"
+                                    TextColor="White"
+                                    FontSize="15"
+                                    FontAttributes="Bold"
+                                    LineBreakMode="TailTruncation"
+                                    MaxLines="1"/>
+                                <Label
+                                    x:Name="lblKitAtivoDetalhe"
+                                    Text="10 peças • Embutido"
+                                    TextColor="#7CF0C2"
+                                    FontSize="11"
+                                    LineBreakMode="TailTruncation"
+                                    MaxLines="1"/>
+                            </VerticalStackLayout>
+                        </Border>
+
+                        <Button
+                            x:Name="btnTrocarKit"
+                            Grid.Column="1"
+                            Text="TROCAR ▾"
+                            BackgroundColor="#2367D1"
+                            TextColor="White"
+                            VerticalOptions="Fill"
+                            Clicked="TrocarKit_Clicked"/>
+                    </Grid>
+
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <Button
+                            x:Name="btnImportarKit"
+                            Grid.Column="0"
+                            Text="+ IMPORTAR KIT (.ZIP)"
+                            BackgroundColor="#2B8A6E"
+                            TextColor="White"
+                            Clicked="ImportarKit_Clicked"/>
+
+                        <Button
+                            x:Name="btnExcluirKit"
+                            Grid.Column="1"
+                            Text="EXCLUIR"
+                            BackgroundColor="#4A2D33"
+                            TextColor="#FF9999"
+                            IsEnabled="False"
+                            Clicked="ExcluirKit_Clicked"/>
+                    </Grid>
+
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                        <Label
+                            Grid.Column="0"
+                            Text="Camadas:"
+                            TextColor="#C7D0DD"
+                            FontSize="13"
+                            VerticalOptions="Center"/>
+
+                        <Picker
+                            x:Name="pickerCamadas"
+                            Grid.Column="1"
+                            TextColor="White"
+                            BackgroundColor="#1E222B"
+                            SelectedIndexChanged="PickerCamadas_SelectedIndexChanged">
+                            <Picker.Items>
+                                <x:String>Leve (3 camadas)</x:String>
+                                <x:String>Balanceado (6 camadas)</x:String>
+                                <x:String>Completo (todas)</x:String>
+                            </Picker.Items>
+                        </Picker>
+                    </Grid>
+
+                    <Label
+                        x:Name="lblKitInfo"
+                        Text="Pronto"
+                        TextColor="#9AA4B2"
+                        FontSize="12"/>
+
+                </VerticalStackLayout>
+            </Border>
+
+            <!-- LISTA DE KITS SALVOS -->
+            <Label
+                x:Name="lblKitsTitulo"
+                Text="MEUS KITS SALVOS"
+                TextColor="White"
+                FontSize="16"
+                FontAttributes="Bold"/>
+
+            <VerticalStackLayout
+                x:Name="listaKits"
+                Spacing="8"/>
+
+        </VerticalStackLayout>
+    </ScrollView>
+
+</ContentPage>
